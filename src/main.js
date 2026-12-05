@@ -103,6 +103,7 @@ const el = {
   stratLiveBadge: document.getElementById('stratLiveBadge'),
   stratTradesTbody: document.getElementById('stratTradesTbody'),
 
+  kpiPeriod: document.getElementById('kpiPeriod'),
   kpiNetProfit: document.getElementById('kpiNetProfit'),
   kpiNetPct: document.getElementById('kpiNetPct'),
   kpiWinRate: document.getElementById('kpiWinRate'),
@@ -246,11 +247,42 @@ function readStrategyInputs() {
   el.hudModePill.textContent = `${dirLabel} · Max ${strategyConfig.maxEntries} · SL -${strategyConfig.riskPct}%`;
 }
 
+function formatShortDate(ts, withYear = false) {
+  if (ts == null) return '--';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  const base = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+  return withYear ? `${base}/${String(d.getFullYear()).slice(-2)}` : base;
+}
+
+function formatFullDateTime(ts) {
+  if (ts == null) return '--';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
 function renderStrategyResults(result, sourceLabel) {
   const market = getMarket(activeSymbol);
-  const { summary, trades, liveStatus } = result;
+  const { summary, trades, liveStatus, period } = result;
 
   el.stratTradeCount.textContent = String(summary.totalTrades);
+
+  // Backtest Period (Start Date -> End Date)
+  if (period && period.startTime != null && period.endTime != null) {
+    el.kpiPeriod.textContent = `${formatShortDate(period.startTime)} → ${formatShortDate(period.endTime, true)} (${Math.round(period.days)}n)`;
+    const tooltipLines = [
+      `Bắt đầu quét (5m): ${formatFullDateTime(period.startTime)}`,
+      `Kết thúc quét (5m): ${formatFullDateTime(period.endTime)} (${period.days.toFixed(1)} ngày)`,
+      `Dữ liệu bồi 1m từ: ${formatFullDateTime(period.start1mTime)}`,
+      `Lệnh đầu tiên: ${formatFullDateTime(period.firstTradeTime)}`,
+      `Lệnh gần nhất: ${formatFullDateTime(period.lastTradeTime)}`,
+    ];
+    el.kpiPeriod.title = tooltipLines.join('\n');
+  } else {
+    el.kpiPeriod.textContent = '--';
+    el.kpiPeriod.title = '';
+  }
 
   // Net PnL (% TK)
   const netSign = summary.netProfitPct >= 0 ? '+' : '';

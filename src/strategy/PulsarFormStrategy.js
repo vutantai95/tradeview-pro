@@ -624,10 +624,22 @@ export function runPulsarMTFStrategy({ candles45m, candles5m, candles1m }, userC
       : null,
   };
 
+  const evalStartTime = candles5m.length > 60 ? candles5m[60].time : candles5m[0]?.time ?? null;
+  const evalEndTime = candles5m.length ? candles5m[candles5m.length - 1].time : null;
+  const period = {
+    startTime: evalStartTime,
+    endTime: evalEndTime,
+    days: evalStartTime != null && evalEndTime != null ? (evalEndTime - evalStartTime) / 86_400_000 : 0,
+    start1mTime: candles1m.length ? candles1m[0].time : null,
+    firstTradeTime: trades.length ? trades[0].entryTime : null,
+    lastTradeTime: trades.length ? trades[trades.length - 1].entryTime : null,
+  };
+
   return {
     config,
     trades,
     summary,
+    period,
     formsByTf: {
       '45m': forms45m,
       '5m': forms5m,
