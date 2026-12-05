@@ -33,9 +33,10 @@
         <!-- Timeframes -->
         <div class="tf-group" id="timeframeGroup" role="group" aria-label="Timeframes">
           <button class="tf-btn" data-tf="1m">1m</button>
-          <button class="tf-btn" data-tf="5m">5m</button>
+          <button class="tf-btn active" data-tf="5m">5m</button>
           <button class="tf-btn" data-tf="15m">15m</button>
-          <button class="tf-btn active" data-tf="1h">1h</button>
+          <button class="tf-btn" data-tf="45m">45m</button>
+          <button class="tf-btn" data-tf="1h">1h</button>
           <button class="tf-btn" data-tf="4h">4h</button>
           <button class="tf-btn" data-tf="1d">1D</button>
           <button class="tf-btn" data-tf="1w">1W</button>
@@ -211,12 +212,14 @@
           <div id="drawingHint" class="drawing-hint hidden"></div>
         </section>
 
-        <!-- Bottom Paper Trading Panel -->
+        <!-- Bottom Strategy Tester & Paper Trading Panel -->
         <section class="bottom-panel" id="bottomPanel">
+          <div class="panel-resizer" id="panelResizer" title="Kéo để thay đổi chiều cao bảng"></div>
           <div class="panel-header">
             <div class="panel-tabs">
-              <button class="panel-tab active" data-tab="positions">Positions <span id="posCount" class="tab-badge">0</span></button>
-              <button class="panel-tab" data-tab="history">Order History</button>
+              <button class="panel-tab active" data-tab="strategy">Chiến lược Pulsar MTF <span id="stratTradeCount" class="tab-badge">0</span></button>
+              <button class="panel-tab" data-tab="positions">Paper Positions <span id="posCount" class="tab-badge">0</span></button>
+              <button class="panel-tab" data-tab="history">Paper History</button>
               <button class="panel-tab" data-tab="trade">Order Ticket</button>
             </div>
             <div class="account-summary">
@@ -229,8 +232,115 @@
           </div>
 
           <div class="panel-body" id="panelBody">
+            <!-- Strategy Tester Tab -->
+            <div class="tab-content active" id="tab-strategy">
+              <div class="strategy-toolbar">
+                <div class="strat-control-group">
+                  <span class="strat-label">Hướng đánh:</span>
+                  <div class="seg-group" id="stratDirGroup">
+                    <button class="seg-btn active" data-dir="both">Cả 2</button>
+                    <button class="seg-btn" data-dir="long">Độc BUY</button>
+                    <button class="seg-btn" data-dir="short">Độc SELL</button>
+                  </div>
+                </div>
+
+                <label class="strat-field" title="Tổng số lệnh tối đa trong 1 sóng (Entry 1 + các lệnh bồi 5m→1m)">
+                  <span>Bồi tối đa</span>
+                  <select id="stratMaxEntries">
+                    <option value="1">1 (Chỉ E1)</option>
+                    <option value="2">2 lệnh</option>
+                    <option value="3" selected>3 lệnh</option>
+                    <option value="4">4 lệnh</option>
+                    <option value="5">5 lệnh</option>
+                    <option value="6">6 lệnh</option>
+                  </select>
+                </label>
+
+                <label class="strat-field" title="Độ dư thêm cho SL dưới đáy Form Buy / trên đỉnh Form Sell">
+                  <span>SL dư (%)</span>
+                  <input type="number" id="stratSlBuffer" value="0.15" min="0" max="3" step="0.05" />
+                </label>
+
+                <label class="strat-field" title="Độ hoàn thành cấu trúc 3 pha A-B-C tối thiểu trước khi kích hoạt entry">
+                  <span>Form chín (%)</span>
+                  <input type="number" id="stratMaturity" value="75" min="60" max="90" step="5" />
+                </label>
+
+                <label class="strat-field" title="Giá trị mỗi lệnh (USD)">
+                  <span>Vốn/lệnh ($)</span>
+                  <input type="number" id="stratOrderUsd" value="2000" min="100" step="500" />
+                </label>
+
+                <label class="strat-toggle">
+                  <input type="checkbox" id="stratShowOverlay" checked />
+                  <span>Hiện trên Chart</span>
+                </label>
+
+                <button id="stratRunBtn" class="strat-run-btn" title="Quét lại dữ liệu đa khung 45m / 5m / 1m">⟳ Quét lại</button>
+
+                <span id="stratLiveBadge" class="strat-live-badge">Đang tải 45m/5m/1m...</span>
+              </div>
+
+              <!-- KPI Summary Cards -->
+              <div class="kpi-strip" id="stratKpiStrip">
+                <div class="kpi-card">
+                  <span class="kpi-label">Tổng lợi nhuận (Net PnL)</span>
+                  <strong class="kpi-value" id="kpiNetProfit">--</strong>
+                  <span class="kpi-sub" id="kpiNetPct">--</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">Tỷ lệ thắng (Win Rate)</span>
+                  <strong class="kpi-value" id="kpiWinRate">--</strong>
+                  <span class="kpi-sub" id="kpiWinLoss">--</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">Profit Factor</span>
+                  <strong class="kpi-value" id="kpiProfitFactor">--</strong>
+                  <span class="kpi-sub" id="kpiAvgR">Avg R: --</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">Tổng số lệnh</span>
+                  <strong class="kpi-value" id="kpiTotalTrades">--</strong>
+                  <span class="kpi-sub" id="kpiBreakdown">--</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">Max Drawdown</span>
+                  <strong class="kpi-value" id="kpiMaxDD">--</strong>
+                  <span class="kpi-sub" id="kpiMaxDDPct">--</span>
+                </div>
+                <div class="kpi-card">
+                  <span class="kpi-label">TB Thắng / TB Thua</span>
+                  <strong class="kpi-value" id="kpiAvgWL">--</strong>
+                  <span class="kpi-sub" id="kpiBestWorst">--</span>
+                </div>
+              </div>
+
+              <!-- Detailed Trades Result Table -->
+              <table class="data-table strat-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Lệnh</th>
+                    <th>Hướng</th>
+                    <th>Giờ vào</th>
+                    <th>Giá vào</th>
+                    <th>SL (đã cộng dư)</th>
+                    <th>Giờ ra</th>
+                    <th>Giá ra</th>
+                    <th>Lý do thoát</th>
+                    <th>PnL ($)</th>
+                    <th>PnL (%)</th>
+                    <th>R</th>
+                  </tr>
+                </thead>
+                <tbody id="stratTradesTbody">
+                  <tr><td colspan="12" class="empty-row">Đang quét chiến lược đa khung 45m → 5m → 1m...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
             <!-- Positions Table -->
-            <div class="tab-content active" id="tab-positions">
+            <div class="tab-content" id="tab-positions">
               <table class="data-table">
                 <thead>
                   <tr>

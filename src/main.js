@@ -1,16 +1,28 @@
-import { MARKETS, getMarket, formatPrice, formatVolume } from './data/markets.js';
-import { fetchBinanceKlines, fetchBinanceTickers, subscribeBinanceKline } from './data/binanceApi.js';
+import { MARKETS, getMarket, formatPrice, formatVolume, formatTime } from './data/markets.js';
+import {
+  fetchBinanceKlines,
+  fetchBinanceTickers,
+  fetchMultiTimeframeData,
+  subscribeBinanceKline,
+} from './data/binanceApi.js';
 import { generateSimulatedCandles, createSimulatedTicker } from './data/simulator.js';
 import { ChartEngine } from './chart/ChartEngine.js';
 import { DrawingManager } from './chart/DrawingManager.js';
 import { PaperTrader } from './trading/PaperTrader.js';
+import { DEFAULT_STRATEGY_CONFIG, runPulsarMTFStrategy } from './strategy/PulsarFormStrategy.js';
 
 // Application State
 let activeSymbol = 'BTCUSDT';
-let activeTimeframe = '1h';
+let activeTimeframe = '5m';
 let activeCategory = 'all';
 let searchTerm = '';
 let unsubscribeFeed = null;
+let loadRequestId = 0;
+let strategyRequestId = 0;
+let currentMtfData = null;
+let currentMtfSymbol = null;
+let currentStrategyResult = null;
+const strategyConfig = { ...DEFAULT_STRATEGY_CONFIG };
 const liveQuotes = {};
 
 // Initialize baseline quotes from MARKETS
@@ -67,6 +79,30 @@ const el = {
   ticketSymbol: document.getElementById('ticketSymbol'),
   ticketUsd: document.getElementById('ticketUsd'),
   ticketQty: document.getElementById('ticketQty'),
+
+  // Strategy Tester UI
+  stratTradeCount: document.getElementById('stratTradeCount'),
+  stratDirGroup: document.getElementById('stratDirGroup'),
+  stratMaxEntries: document.getElementById('stratMaxEntries'),
+  stratSlBuffer: document.getElementById('stratSlBuffer'),
+  stratMaturity: document.getElementById('stratMaturity'),
+  stratOrderUsd: document.getElementById('stratOrderUsd'),
+  stratShowOverlay: document.getElementById('stratShowOverlay'),
+  stratRunBtn: document.getElementById('stratRunBtn'),
+  stratLiveBadge: document.getElementById('stratLiveBadge'),
+  stratTradesTbody: document.getElementById('stratTradesTbody'),
+  kpiNetProfit: document.getElementById('kpiNetProfit'),
+  kpiNetPct: document.getElementById('kpiNetPct'),
+  kpiWinRate: document.getElementById('kpiWinRate'),
+  kpiWinLoss: document.getElementById('kpiWinLoss'),
+  kpiProfitFactor: document.getElementById('kpiProfitFactor'),
+  kpiAvgR: document.getElementById('kpiAvgR'),
+  kpiTotalTrades: document.getElementById('kpiTotalTrades'),
+  kpiBreakdown: document.getElementById('kpiBreakdown'),
+  kpiMaxDD: document.getElementById('kpiMaxDD'),
+  kpiMaxDDPct: document.getElementById('kpiMaxDDPct'),
+  kpiAvgWL: document.getElementById('kpiAvgWL'),
+  kpiBestWorst: document.getElementById('kpiBestWorst'),
 };
 
 function setFeedBadge(mode, text) {
@@ -121,7 +157,6 @@ function updatePriceUI() {
   el.quickBuyPrice.textContent = formatPrice(ask, market.decimals);
   el.quickSpread.textContent = spread.toFixed(market.decimals);
 
-  // Symbol detail card
   el.detailName.textContent = `${market.name} (${market.exchange})`;
   el.detailPrice.textContent = formatPrice(q.price, market.decimals);
   const up = q.changePct >= 0;
@@ -131,7 +166,6 @@ function updatePriceUI() {
   el.detailLow.textContent = formatPrice(q.low, market.decimals);
   el.detailVol.textContent = formatVolume(q.volume);
 
-  // Order ticket estimated qty
   el.ticketSymbol.value = activeSymbol;
   const usd = parseFloat(el.ticketUsd.value) || 0;
   el.ticketQty.value = q.price > 0 ? (usd / q.price).toFixed(4) : '--';
@@ -230,7 +264,159 @@ function renderPaperAccount() {
   }
 }
 
+// ================================================================
+// PULSAR MTF STRATEGY RUNNER & RESULT TABLE RENDERER
+// ================================================================
+function readStrategyInputs() {
+  strategyConfig.maxEntries = Math.max(1, Math.min(6, parseInt(el.stratMaxEntries.value, 10) || 3));
+  strategyConfig.slBufferPct = Math.max(0, Math.min(5, parseFloat(el.stratSlBuffer.value) || 0));
+  strategyConfig.minMaturity = Math.max(55, Math.min(95, parseInt(el.stratMaturity.value, 10) || 75));
+  strategyConfig.orderUsd = Math.max(100, parseFloat(el.stratOrderUsd.value) || 2000);
+  strategyConfig.showOverlay = Boolean(el.stratShowOverlay.checked);
+}
+
+function renderStrategyResults(result, sourceLabel) {
+  const market = getMarket(activeSymbol);
+  const { summary, trades, liveStatus } = result;
+
+  el.stratTradeCount.textContent = String(summary.totalTrades);
+
+  // KPI 1: Net PnL
+  const netSign = summary.netProfit >= 0 ? '+' : '';
+  el.kpiNetProfit.textContent = `${netSign}$${formatPrice(summary.netProfit, 2)}`;
+  el.kpiNetProfit.className = `kpi-value ${summary.netProfit >= 0 ? 'pnl-pos' : 'pnl-neg'}`;
+  el.kpiNetPct.textContent = `${netSign}${summary.netProfitPct.toFixed(2)}% trên tổng vốn phân bổ`;
+
+  // KPI 2: Win Rate
+  el.kpiWinRate.textContent = `${summary.winRate.toFixed(1)}%`;
+  el.kpiWinRate.className = `kpi-value ${summary.winRate >= 50 ? 'pnl-pos' : ''}`;
+  el.kpiWinLoss.textContent = `${summary.wins} thắng / ${summary.losses} thua${summary.openCount ? ` (${summary.openCount} mở)` : ''}`;
+
+  // KPI 3: Profit Factor
+  el.kpiProfitFactor.textContent = summary.profitFactor >= 99 ? '∞' : summary.profitFactor.toFixed(2);
+  el.kpiProfitFactor.className = `kpi-value ${summary.profitFactor >= 1.2 ? 'pnl-pos' : summary.profitFactor < 1 && summary.totalTrades > 0 ? 'pnl-neg' : ''}`;
+  el.kpiAvgR.textContent = `Avg R: ${summary.avgR >= 0 ? '+' : ''}${summary.avgR.toFixed(2)}R`;
+
+  // KPI 4: Total Trades
+  el.kpiTotalTrades.textContent = `${summary.totalTrades} lệnh`;
+  el.kpiBreakdown.textContent = `E1: ${summary.entry1Count} · Bồi: ${summary.addonCount} | L:${summary.longCount} S:${summary.shortCount}`;
+
+  // KPI 5: Max Drawdown
+  el.kpiMaxDD.textContent = `-$${formatPrice(summary.maxDrawdown, 2)}`;
+  el.kpiMaxDD.className = `kpi-value ${summary.maxDrawdown > 0 ? 'pnl-neg' : ''}`;
+  el.kpiMaxDDPct.textContent = `${summary.maxDrawdownPct.toFixed(2)}% peak-to-trough`;
+
+  // KPI 6: Avg Win / Avg Loss
+  el.kpiAvgWL.innerHTML = `<span class="pnl-pos">+$${formatPrice(summary.avgWin, 1)}</span> / <span class="pnl-neg">-$${formatPrice(summary.avgLoss, 1)}</span>`;
+  el.kpiBestWorst.textContent = `Max: +$${formatPrice(summary.bestTrade, 1)} · Min: -$${formatPrice(Math.abs(summary.worstTrade), 1)}`;
+
+  // Live Status Badge
+  let badgeClass = 'strat-live-badge';
+  let badgeText = '';
+  const srcTag = sourceLabel === 'binance' ? 'Binance 45m/5m/1m' : 'Sim 45m/5m/1m';
+  if (liveStatus.activeCampaign) {
+    const c = liveStatus.activeCampaign;
+    badgeClass += c.side === 'LONG' ? ' buy-ready' : ' sell-ready';
+    badgeText = `${srcTag} · Đang chạy ${c.side} (${c.entriesCount}/${c.maxEntries} lệnh)`;
+  } else if (liveStatus.latestForm45) {
+    const f = liveStatus.latestForm45;
+    if (f.outside4060) badgeClass += f.type === 'BUY' ? ' buy-ready' : ' sell-ready';
+    badgeText = `${srcTag} · Form 45m: ${f.type} ${f.maturityPct}%${f.outside4060 ? ' ★ Ngoài 40–60' : ' (trong 40–60)'}`;
+  } else {
+    badgeText = `${srcTag} · Đang chờ Form 45m`;
+  }
+  el.stratLiveBadge.className = badgeClass;
+  el.stratLiveBadge.textContent = badgeText;
+
+  // Detailed Trades Table (newest first)
+  if (!trades.length) {
+    el.stratTradesTbody.innerHTML =
+      '<tr><td colspan="12" class="empty-row">Chưa phát sinh lệnh nào theo bộ lọc hiện tại. Thử đổi Hướng đánh (Cả 2) hoặc giảm Form chín (%).</td></tr>';
+    return;
+  }
+
+  const ordered = [...trades].reverse();
+  el.stratTradesTbody.innerHTML = ordered
+    .map((t) => {
+      const up = t.pnlUsd >= 0;
+      const sideCls = t.side === 'LONG' ? 'side-long' : 'side-short';
+      const tagCls = t.entryNum === 1 ? 'e1' : 'addon';
+      const reasonCls = t.status === 'OPEN' ? 'open' : t.exitReason === 'STOP LOSS' ? 'sl' : 'exit';
+      const exitTimeTxt = t.exitTime ? formatTime(t.exitTime, '5m') : 'Đang mở';
+      const rSign = t.rMultiple >= 0 ? '+' : '';
+      return `
+        <tr class="strat-row" data-jump-time="${t.entryTime}" title="Bấm để nhảy biểu đồ tới điểm vào lệnh #${t.id}">
+          <td>#${t.id}</td>
+          <td><span class="tag-pill ${tagCls}">${t.tag}</span></td>
+          <td class="${sideCls}">${t.side}</td>
+          <td>${formatTime(t.entryTime, '5m')}</td>
+          <td>${formatPrice(t.entryPrice, market.decimals)}</td>
+          <td>${formatPrice(t.slPrice, market.decimals)}</td>
+          <td>${exitTimeTxt}</td>
+          <td>${t.exitPrice != null ? formatPrice(t.exitPrice, market.decimals) : '--'}</td>
+          <td><span class="reason-pill ${reasonCls}">${t.exitReason}</span></td>
+          <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${up ? '+' : ''}$${formatPrice(t.pnlUsd, 2)}</td>
+          <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${up ? '+' : ''}${t.pnlPct.toFixed(2)}%</td>
+          <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${rSign}${t.rMultiple.toFixed(2)}R</td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function recomputeStrategyFromCache() {
+  if (!currentMtfData || currentMtfSymbol !== activeSymbol) return;
+  readStrategyInputs();
+  currentStrategyResult = runPulsarMTFStrategy(currentMtfData, strategyConfig);
+  chartEngine.setStrategyResult(currentStrategyResult, strategyConfig.showOverlay);
+  renderStrategyResults(currentStrategyResult, currentMtfData.source);
+}
+
+async function runStrategyForActiveSymbol(forceRefresh = false) {
+  const reqId = ++strategyRequestId;
+  const symbolAtStart = activeSymbol;
+  const market = getMarket(symbolAtStart);
+
+  el.stratRunBtn.disabled = true;
+  el.stratLiveBadge.className = 'strat-live-badge';
+  el.stratLiveBadge.textContent = 'Đang quét 45m / 5m / 1m...';
+
+  try {
+    const data = await fetchMultiTimeframeData(market, forceRefresh);
+    if (reqId !== strategyRequestId || symbolAtStart !== activeSymbol) return;
+
+    currentMtfData = data;
+    currentMtfSymbol = symbolAtStart;
+    recomputeStrategyFromCache();
+
+    // Đồng bộ chính xác nến trên chart nếu người dùng đang xem 1m, 5m hoặc 45m
+    const tfMap = { '1m': data.candles1m, '5m': data.candles5m, '45m': data.candles45m };
+    const matchedCandles = tfMap[activeTimeframe];
+    if (matchedCandles && matchedCandles.length) {
+      const sliced = matchedCandles.slice(-600);
+      chartEngine.setData({
+        symbol: symbolAtStart,
+        timeframe: activeTimeframe,
+        decimals: market.decimals,
+        candles: sliced,
+        resetView: false,
+      });
+    }
+  } catch {
+    if (reqId === strategyRequestId) {
+      el.stratLiveBadge.textContent = 'Lỗi tải dữ liệu đa khung';
+    }
+  } finally {
+    if (reqId === strategyRequestId) {
+      el.stratRunBtn.disabled = false;
+    }
+  }
+}
+
 async function loadMarket(symbol, timeframe) {
+  const reqId = ++loadRequestId;
+  const symbolChanged = symbol !== activeSymbol || currentMtfSymbol !== symbol;
+
   if (unsubscribeFeed) {
     unsubscribeFeed();
     unsubscribeFeed = null;
@@ -247,20 +433,35 @@ async function loadMarket(symbol, timeframe) {
   let candles = null;
   let isLiveBinance = false;
 
-  if (market.live) {
-    setFeedBadge('', 'Loading Binance...');
-    try {
-      candles = await fetchBinanceKlines(symbol, timeframe, 300);
-      isLiveBinance = true;
-    } catch {
-      candles = null;
+  // Nếu đã có dữ liệu MTF đồng bộ cho đúng symbol & khung 1m/5m/45m thì dùng luôn để khớp 100% tín hiệu
+  if (!symbolChanged && currentMtfData && (timeframe === '1m' || timeframe === '5m' || timeframe === '45m')) {
+    const map = { '1m': currentMtfData.candles1m, '5m': currentMtfData.candles5m, '45m': currentMtfData.candles45m };
+    if (map[timeframe]?.length) {
+      candles = map[timeframe].slice(-600);
+      isLiveBinance = currentMtfData.source === 'binance';
+      setFeedBadge(isLiveBinance ? 'live' : 'sim', isLiveBinance ? 'Binance Live' : 'Simulated Feed');
     }
   }
 
-  if (!candles || candles.length === 0) {
-    candles = generateSimulatedCandles(market, timeframe, 260);
-    setFeedBadge('sim', 'Simulated Feed');
+  if (!candles) {
+    if (market.live) {
+      setFeedBadge('', 'Loading Binance...');
+      try {
+        candles = await fetchBinanceKlines(symbol, timeframe, 450);
+        if (reqId !== loadRequestId) return;
+        isLiveBinance = true;
+      } catch {
+        candles = null;
+      }
+    }
+
+    if (!candles || candles.length === 0) {
+      candles = generateSimulatedCandles(market, timeframe, 300);
+      setFeedBadge('sim', 'Simulated Feed');
+    }
   }
+
+  if (reqId !== loadRequestId) return;
 
   const last = candles[candles.length - 1];
   const firstRef = candles[Math.max(0, candles.length - 25)];
@@ -309,6 +510,12 @@ async function loadMarket(symbol, timeframe) {
     unsubscribeFeed = subscribeBinanceKline(symbol, timeframe, onIncomingCandle, setFeedBadge);
   } else {
     unsubscribeFeed = createSimulatedTicker(market, timeframe, last, onIncomingCandle);
+  }
+
+  if (symbolChanged || !currentStrategyResult) {
+    runStrategyForActiveSymbol(false);
+  } else {
+    chartEngine.setStrategyResult(currentStrategyResult, strategyConfig.showOverlay);
   }
 }
 
@@ -374,8 +581,45 @@ function executePaperOrder(side, customUsd = null) {
   renderPaperAccount();
 }
 
+// Draggable bottom panel height resizer
+function bindPanelResizer() {
+  const resizer = document.getElementById('panelResizer');
+  const panel = document.getElementById('bottomPanel');
+  if (!resizer || !panel) return;
+
+  let dragging = false;
+  let startY = 0;
+  let startH = 0;
+
+  resizer.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    dragging = true;
+    startY = e.clientY;
+    startH = panel.getBoundingClientRect().height;
+    panel.classList.remove('collapsed');
+    resizer.classList.add('dragging');
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const dy = startY - e.clientY;
+    const nextH = Math.min(Math.max(startH + dy, 110), window.innerHeight * 0.65);
+    panel.style.height = `${Math.round(nextH)}px`;
+    chartEngine.resize();
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    chartEngine.resize();
+  });
+}
+
 // Wire UI Events
 function bindUIEvents() {
+  bindPanelResizer();
+
   // Timeframe switcher
   document.getElementById('timeframeGroup').addEventListener('click', (e) => {
     const btn = e.target.closest('.tf-btn');
@@ -440,6 +684,37 @@ function bindUIEvents() {
     } else if (btn.id === 'clearDrawingsBtn') {
       drawingManager.clear(activeSymbol);
       chartEngine.requestRender();
+    }
+  });
+
+  // Strategy Tester Controls
+  el.stratDirGroup.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    el.stratDirGroup.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    strategyConfig.direction = btn.dataset.dir;
+    recomputeStrategyFromCache();
+  });
+
+  for (const inputEl of [el.stratMaxEntries, el.stratSlBuffer, el.stratMaturity, el.stratOrderUsd]) {
+    inputEl.addEventListener('change', () => recomputeStrategyFromCache());
+  }
+
+  el.stratShowOverlay.addEventListener('change', () => {
+    strategyConfig.showOverlay = el.stratShowOverlay.checked;
+    chartEngine.setStrategyResult(currentStrategyResult, strategyConfig.showOverlay);
+  });
+
+  el.stratRunBtn.addEventListener('click', () => runStrategyForActiveSymbol(true));
+
+  // Click any trade row in strategy results to jump chart to that entry
+  el.stratTradesTbody.addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-jump-time]');
+    if (!row) return;
+    const ts = Number(row.dataset.jumpTime);
+    if (Number.isFinite(ts)) {
+      chartEngine.scrollToTimestamp(ts);
     }
   });
 
@@ -532,7 +807,7 @@ function bindUIEvents() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'Escape') {
       setActiveTool('crosshair');
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {

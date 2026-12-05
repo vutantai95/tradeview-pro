@@ -42,6 +42,9 @@ export class ChartEngine {
     this.dpr = window.devicePixelRatio || 1;
     this.rafPending = false;
 
+    this.strategyResult = null;
+    this.showStrategyOverlay = true;
+
     this.bindEvents();
     this.resize();
   }
@@ -100,6 +103,38 @@ export class ChartEngine {
 
   setIndicator(name, active) {
     this.enabled[name] = active;
+    this.requestRender();
+  }
+
+  setStrategyResult(result, showOverlay = true) {
+    this.strategyResult = result;
+    this.showStrategyOverlay = showOverlay;
+    this.requestRender();
+  }
+
+  findNearestIndexByTime(ts) {
+    if (!this.candles.length || ts == null) return -1;
+    let lo = 0;
+    let hi = this.candles.length - 1;
+    if (ts <= this.candles[0].time) return 0;
+    if (ts >= this.candles[hi].time) return hi;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const mt = this.candles[mid].time;
+      if (mt === ts) return mid;
+      if (mt < ts) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return Math.max(0, hi);
+  }
+
+  scrollToTimestamp(ts) {
+    const idx = this.findNearestIndexByTime(ts);
+    if (idx < 0) return;
+    const plotW = Math.max(this.width - PRICE_AXIS_W, 200);
+    const halfBars = (plotW / this.barWidth) * 0.5;
+    this.scrollOffset = this.candles.length - 1 + this.rightOffsetBars - idx - halfBars;
+    this.clampScroll();
     this.requestRender();
   }
 
@@ -297,7 +332,12 @@ export class ChartEngine {
       }
     }
 
-    // 5. Drawings
+    // 5. Strategy Signals, Trigger Lines & SL Overlay
+    if (this.showStrategyOverlay && this.strategyResult) {
+      this.drawStrategyOverlay(ctx, colors, mainRect, startIdx, endIdx, priceToY);
+    }
+
+    // 5b. Drawings
     this.drawings.render(ctx, this.symbol, {
       indexToX: (idx) => this.indexToX(idx, plotW),
       priceToY,
@@ -560,6 +600,128 @@ export class ChartEngine {
     this.drawOverlayLine(ctx, rect, lower, 'rgba(168, 85, 247, 0.8)', 1.1, startIdx, endIdx, priceToY);
   }
 
+  drawStrategyOverlay(ctx, colors, rect, startIdx, endIdx, priceToY) {
+    const trades = this.strategyResult?.trades;
+    if (!trades || !trades.length || !this.candles.length) return;
+
+    const firstChartTime = this.candles[0].time;
+    const lastChartTime = this.candles[this.candles.length - 1].time;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.x, rect.y, rect.w, rect.h);
+    ctx.clip();
+
+    for (const t of trades) {
+      if (t.entryTime < firstChartTime - 86_400_000 && (t.exitTime || lastChartTime) < firstChartTime) {
+        continue;
+      }
+
+      const eIdx = this.findNearestIndexByTime(t.entryTime);
+      const xIdx = t.exitTime != null ? this.findNearestIndexByTime(t.exitTime) : this.candles.length - 1;
+      if (xIdx < startIdx - 5 || eIdx > endIdx + 5) continue;
+
+      const ex = this.indexToX(eIdx, rect.w);
+      const ey = priceToY(t.entryPrice);
+      const xx = this.indexToX(xIdx, rect.w);
+      const xy = priceToY(t.exitPrice ?? t.entryPrice);
+      const slY = priceToY(t.slPrice);
+
+      const isLong = t.side === 'LONG';
+      const entryCol = isLong ? '#26a69a' : '#ef5350';
+
+      // 1. Trigger break level line (đỉnh Form Sell / đáy Form Buy)
+      if (t.triggerLevel != null && t.triggerStartTime != null) {
+        const trigStartIdx = this.findNearestIndexByTime(t.triggerStartTime);
+        const tx1 = this.indexToX(Math.max(trigStartIdx, eIdx - 35), rect.w);
+        const ty = priceToY(t.triggerLevel);
+        ctx.strokeStyle = isLong ? 'rgba(38, 166, 154, 0.55)' : 'rgba(239, 83, 80, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(tx1, ty);
+        ctx.lineTo(ex, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 2. SL horizontal dashed line (với buffer dư ra)
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ex, slY);
+      ctx.lineTo(Math.max(xx, ex + 16), slY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 3. Connecting trade PnL line (Entry -> Exit)
+      ctx.strokeStyle = t.pnlUsd >= 0 ? 'rgba(38, 166, 154, 0.75)' : 'rgba(239, 83, 80, 0.75)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(xx, xy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 4. Entry marker triangle + badge (E1 BUY / E2 BUY / E1 SELL...)
+      const candle = this.candles[eIdx];
+      const anchorY = isLong
+        ? priceToY(candle.low) + 12
+        : priceToY(candle.high) - 12;
+
+      ctx.fillStyle = entryCol;
+      ctx.beginPath();
+      if (isLong) {
+        ctx.moveTo(ex, anchorY - 7);
+        ctx.lineTo(ex - 5, anchorY + 2);
+        ctx.lineTo(ex + 5, anchorY + 2);
+      } else {
+        ctx.moveTo(ex, anchorY + 7);
+        ctx.lineTo(ex - 5, anchorY - 2);
+        ctx.lineTo(ex + 5, anchorY - 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      const label = `E${t.entryNum} ${isLong ? 'BUY' : 'SELL'}`;
+      ctx.font = 'bold 9.5px -apple-system, sans-serif';
+      const lw = ctx.measureText(label).width + 8;
+      const lh = 14;
+      const ly = isLong ? anchorY + 4 : anchorY - lh - 4;
+      ctx.fillStyle = entryCol;
+      ctx.fillRect(ex - lw / 2, ly, lw, lh);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ex, ly + lh / 2 + 0.5);
+
+      // 5. Exit marker (EXIT ALL hoặc SL)
+      if (t.status === 'CLOSED' && t.exitTime != null) {
+        const isSl = t.exitReason === 'STOP LOSS';
+        const exitCol = isSl ? '#f59e0b' : (t.pnlUsd >= 0 ? '#26a69a' : '#ef5350');
+        ctx.fillStyle = exitCol;
+        ctx.beginPath();
+        ctx.arc(xx, xy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = colors.bg;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Chỉ vẽ nhãn Exit 1 lần cho lệnh đầu tiên đóng tại thời điểm đó để tránh chồng chữ
+        const exitTxt = isSl ? 'SL' : 'EXIT';
+        ctx.font = 'bold 9px -apple-system, sans-serif';
+        ctx.fillStyle = exitCol;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = isLong ? 'bottom' : 'top';
+        ctx.fillText(exitTxt, xx, isLong ? xy - 7 : xy + 7);
+      }
+    }
+
+    ctx.restore();
+  }
+
   drawLastPriceLine(ctx, colors, rect, priceToY) {
     const last = this.candles[this.candles.length - 1];
     if (!last) return;
@@ -611,16 +773,46 @@ export class ChartEngine {
     ctx.rect(rect.x, rect.y, rect.w, rect.h);
     ctx.clip();
 
-    // 1. Short Fill (80 -> 70) & Long Fill (30 -> 20)
+    // 1. Neutral 40-60 Zone + Short Fill (80 -> 70) & Long Fill (30 -> 20)
     const y80 = toY(80);
     const y70 = toY(70);
+    const y60 = toY(60);
     const y50 = toY(50);
+    const y40 = toY(40);
     const y30 = toY(30);
     const y20 = toY(20);
     const y85 = toY(85);
     const y799 = toY(79.9);
     const y201 = toY(20.1);
     const y15 = toY(15);
+
+    // Subtle 40-60 neutral zone highlight
+    ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.08)' : 'rgba(148, 163, 184, 0.07)';
+    ctx.fillRect(rect.x, y60, rect.w, y40 - y60);
+
+    // Detected 3-phase Form zones on current timeframe (45m / 5m / 1m)
+    const tfForms = this.showStrategyOverlay && this.strategyResult?.formsByTf?.[this.timeframe];
+    if (tfForms && tfForms.length) {
+      ctx.font = 'bold 9px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (const f of tfForms) {
+        const sIdx = this.findNearestIndexByTime(f.startTime);
+        const eIdx = this.findNearestIndexByTime(f.endTime - 1);
+        if (eIdx < startIdx || sIdx > endIdx) continue;
+        const x1 = this.indexToX(sIdx, rect.w) - this.barWidth * 0.4;
+        const x2 = this.indexToX(eIdx, rect.w) + this.barWidth * 0.4;
+        const fw = Math.max(4, x2 - x1);
+        const isBuy = f.type === 'BUY';
+        ctx.fillStyle = isBuy ? 'rgba(38, 166, 154, 0.10)' : 'rgba(239, 83, 80, 0.10)';
+        ctx.fillRect(x1, rect.y + 16, fw, rect.h - 20);
+        if (fw >= 28) {
+          ctx.fillStyle = isBuy ? 'rgba(38, 166, 154, 0.85)' : 'rgba(239, 83, 80, 0.85)';
+          const star = f.outside4060 ? '★' : '';
+          ctx.fillText(`${isBuy ? 'FB' : 'FS'} ${f.maturityPct}%${star}`, x1 + fw / 2, rect.y + 18);
+        }
+      }
+    }
 
     ctx.fillStyle = 'rgba(255, 0, 0, 0.11)';
     ctx.fillRect(rect.x, y80, rect.w, y70 - y80);
@@ -660,7 +852,9 @@ export class ChartEngine {
 
     drawHLine(y80, white50);
     drawHLine(y70, purple50);
+    drawHLine(y60, isLight ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.30)');
     drawHLine(y50, white25);
+    drawHLine(y40, isLight ? 'rgba(100, 116, 139, 0.35)' : 'rgba(148, 163, 184, 0.30)');
     drawHLine(y30, purple50);
     drawHLine(y20, white50);
     ctx.setLineDash([]);
