@@ -32,6 +32,8 @@ export class ChartEngine {
     this.rightOffsetBars = 8; // empty space on the right
     this.scrollOffset = 0; // bars scrolled back from latest
     this.priceZoom = 1;
+    this.autoScale = true;
+    this.manualBounds = null; // { min, max } khi kéo tự do lên/xuống hoặc co giãn trục giá
 
     // Pointer interaction state
     this.mouse = { x: -1, y: -1, inside: false };
@@ -156,7 +158,18 @@ export class ChartEngine {
     const plotW = Math.max(this.width - PRICE_AXIS_W, 200);
     const halfBars = (plotW / this.barWidth) * 0.5;
     this.scrollOffset = this.candles.length - 1 + this.rightOffsetBars - idx - halfBars;
+    this.autoScale = true;
+    this.manualBounds = null;
+    this.callbacks.onAutoScaleChange?.(true);
     this.clampScroll();
+    this.requestRender();
+  }
+
+  enableAutoScale() {
+    this.autoScale = true;
+    this.manualBounds = null;
+    this.priceZoom = 1;
+    this.callbacks.onAutoScaleChange?.(true);
     this.requestRender();
   }
 
@@ -164,6 +177,9 @@ export class ChartEngine {
     this.barWidth = 10;
     this.scrollOffset = 0;
     this.priceZoom = 1;
+    this.autoScale = true;
+    this.manualBounds = null;
+    this.callbacks.onAutoScaleChange?.(true);
     this.requestRender();
   }
 
@@ -189,8 +205,8 @@ export class ChartEngine {
   }
 
   clampScroll() {
-    const maxScroll = Math.max(0, this.candles.length - 10);
-    this.scrollOffset = Math.min(Math.max(this.scrollOffset, -40), maxScroll);
+    const maxScroll = Math.max(0, this.candles.length - 5);
+    this.scrollOffset = Math.min(Math.max(this.scrollOffset, -120), maxScroll);
   }
 
   resize() {
@@ -306,24 +322,28 @@ export class ChartEngine {
       : this.candles;
 
     const { startIdx, endIdx } = this.getVisibleRange(plotW);
-    const bounds = this.getMainPriceBounds(activeSeries, startIdx, endIdx);
+    const bounds =
+      !this.autoScale && this.manualBounds
+        ? this.manualBounds
+        : this.getMainPriceBounds(activeSeries, startIdx, endIdx);
+
+    const padTop = 36;
+    const padBot = this.enabled.volume ? 44 : 18;
+    const innerH = Math.max(mainRect.h - padTop - padBot, 40);
 
     const priceToY = (p) => {
-      const padTop = 36;
-      const padBot = this.enabled.volume ? 44 : 18;
-      const innerH = Math.max(mainRect.h - padTop - padBot, 40);
       return padTop + ((bounds.max - p) / (bounds.max - bounds.min)) * innerH;
     };
     const yToPrice = (y) => {
-      const padTop = 36;
-      const padBot = this.enabled.volume ? 44 : 18;
-      const innerH = Math.max(mainRect.h - padTop - padBot, 40);
       return bounds.max - ((y - padTop) / innerH) * (bounds.max - bounds.min);
     };
 
     this._lastHelpers = {
       plotW,
+      usableH,
       mainRect,
+      bounds,
+      innerH,
       priceToY,
       yToPrice,
       indexToX: (idx) => this.indexToX(idx, plotW),
@@ -331,7 +351,7 @@ export class ChartEngine {
     };
 
     // 1. Grid & Main Price Axis
-    this.drawMainGridAndAxis(ctx, colors, mainRect, bounds, priceToY);
+    this.drawMainGridAndAxis(ctx, colors, mainRect, bounds, priceToY, yToPrice);
     this.drawTimeGridAndAxis(ctx, colors, plotW, usableH, startIdx, endIdx);
 
     // 2. Volume Histogram (bottom of main pane)
@@ -410,15 +430,28 @@ export class ChartEngine {
     }
   }
 
-  drawMainGridAndAxis(ctx, colors, rect, bounds, priceToY) {
-    const ticks = 6;
-    const step = (bounds.max - bounds.min) / ticks;
+  drawMainGridAndAxis(ctx, colors, rect, bounds, priceToY, yToPrice) {
+    const topPrice = yToPrice(rect.y);
+    const botPrice = yToPrice(rect.y + rect.h);
+    const visibleSpan = Math.abs(topPrice - botPrice);
+    if (!Number.isFinite(visibleSpan) || visibleSpan <= 0) return;
+
+    const targetTicks = Math.max(3, Math.floor(rect.h / 58));
+    const rawStep = visibleSpan / targetTicks;
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    const nice = norm <= 1.5 ? 1 : norm <= 3 ? 2 : norm <= 7 ? 5 : 10;
+    const step = nice * mag;
+
+    const startPrice = Math.ceil(Math.min(botPrice, topPrice) / step) * step;
+    const endPrice = Math.max(botPrice, topPrice);
+
     ctx.font = '11px -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
 
-    for (let i = 0; i <= ticks; i++) {
-      const price = bounds.min + step * i;
+    let guard = 0;
+    for (let price = startPrice; price <= endPrice + step * 0.001 && guard < 40; price += step, guard++) {
       const y = Math.round(priceToY(price)) + 0.5;
       if (y < rect.y + 8 || y > rect.y + rect.h - 6) continue;
 
@@ -1255,6 +1288,22 @@ export class ChartEngine {
       e.preventDefault();
       const rect = this.canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
+      const plotW = this.width - PRICE_AXIS_W;
+
+      // Lăn chuột trên trục giá bên phải hoặc giữ Shift -> co giãn trục giá Y
+      if ((x >= plotW || e.shiftKey) && this._lastHelpers) {
+        const b = this._lastHelpers.bounds;
+        const mid = (b.min + b.max) / 2;
+        const half = (b.max - b.min) / 2;
+        const scale = e.deltaY > 0 ? 1.12 : 0.89;
+        const newHalf = Math.min(Math.max(half * scale, Math.max(Math.abs(mid) * 1e-6, 1e-7)), Math.max(Math.abs(mid) * 50, half * 50));
+        this.autoScale = false;
+        this.manualBounds = { min: mid - newHalf, max: mid + newHalf };
+        this.callbacks.onAutoScaleChange?.(false);
+        this.requestRender();
+        return;
+      }
+
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       this.zoom(factor, x);
     }, { passive: false });
@@ -1264,14 +1313,33 @@ export class ChartEngine {
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const plotW = this.width - PRICE_AXIS_W;
+      const usableH = this.height - TIME_AXIS_H;
 
-      // Price-axis vertical zoom drag
-      if (x >= plotW) {
-        this.drag = { active: true, mode: 'priceZoom', startX: x, startY: y, startZoom: this.priceZoom };
+      // 1. Kéo trục giá bên phải -> co giãn biên độ trục Y tự do
+      if (x >= plotW && this._lastHelpers && y <= this._lastHelpers.mainRect.h) {
+        this.drag = {
+          active: true,
+          mode: 'priceZoom',
+          startX: x,
+          startY: y,
+          startBounds: { ...this._lastHelpers.bounds },
+        };
         return;
       }
 
-      // Drawing mode click
+      // 2. Kéo trục thời gian bên dưới -> phóng to/thu nhỏ trục X
+      if (x < plotW && y >= usableH) {
+        this.drag = {
+          active: true,
+          mode: 'timeZoom',
+          startX: x,
+          startY: y,
+          startBarWidth: this.barWidth,
+        };
+        return;
+      }
+
+      // 3. Chế độ vẽ kỹ thuật
       if (this.drawings.tool !== 'crosshair' && this._lastHelpers) {
         const { mainRect, yToPrice } = this._lastHelpers;
         if (y <= mainRect.h) {
@@ -1286,13 +1354,16 @@ export class ChartEngine {
         }
       }
 
-      // Pan chart
+      // 4. Kéo chart tự do cả trái/phải lẫn lên/xuống
       this.drag = {
         active: true,
         mode: 'pan',
         startX: x,
         startY: y,
         startScroll: this.scrollOffset,
+        startBounds: this._lastHelpers ? { ...this._lastHelpers.bounds } : null,
+        innerH: this._lastHelpers ? this._lastHelpers.innerH : 200,
+        canPanY: Boolean(this._lastHelpers && y <= this._lastHelpers.mainRect.h),
       };
       this.canvas.style.cursor = 'grabbing';
     });
@@ -1302,18 +1373,53 @@ export class ChartEngine {
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
       const plotW = this.width - PRICE_AXIS_W;
+      const usableH = this.height - TIME_AXIS_H;
 
       if (this.drag.active) {
         if (this.drag.mode === 'pan') {
           const dx = x - this.drag.startX;
+          const dy = y - this.drag.startY;
           this.scrollOffset = this.drag.startScroll + dx / this.barWidth;
+
+          // Kéo tự do lên/xuống 1:1 theo con trỏ chuột
+          if (this.drag.canPanY && this.drag.startBounds && (!this.autoScale || Math.abs(dy) >= 2)) {
+            if (this.autoScale) {
+              this.autoScale = false;
+              this.callbacks.onAutoScaleChange?.(false);
+            }
+            const span = this.drag.startBounds.max - this.drag.startBounds.min;
+            const deltaPrice = (dy / this.drag.innerH) * span;
+            this.manualBounds = {
+              min: this.drag.startBounds.min + deltaPrice,
+              max: this.drag.startBounds.max + deltaPrice,
+            };
+          }
+
           this.clampScroll();
           this.checkNeedMoreHistory();
           this.requestRender();
-        } else if (this.drag.mode === 'priceZoom') {
+        } else if (this.drag.mode === 'priceZoom' && this.drag.startBounds) {
           const dy = y - this.drag.startY;
-          this.priceZoom = Math.min(Math.max(this.drag.startZoom * (1 + dy * 0.005), 0.35), 4);
+          if (this.autoScale) {
+            this.autoScale = false;
+            this.callbacks.onAutoScaleChange?.(false);
+          }
+          const mid = (this.drag.startBounds.min + this.drag.startBounds.max) / 2;
+          const startHalf = (this.drag.startBounds.max - this.drag.startBounds.min) / 2;
+          const scale = Math.exp(dy * 0.006);
+          const newHalf = Math.min(
+            Math.max(startHalf * scale, Math.max(Math.abs(mid) * 1e-6, 1e-7)),
+            Math.max(Math.abs(mid) * 50, startHalf * 50)
+          );
+          this.manualBounds = { min: mid - newHalf, max: mid + newHalf };
           this.requestRender();
+        } else if (this.drag.mode === 'timeZoom') {
+          const dx = x - this.drag.startX;
+          const targetBarW = Math.min(Math.max(this.drag.startBarWidth * Math.exp(dx * 0.005), 0.6), 48);
+          const factor = targetBarW / this.barWidth;
+          if (Math.abs(factor - 1) > 0.002) {
+            this.zoom(factor, plotW * 0.85);
+          }
         }
         return;
       }
@@ -1322,7 +1428,13 @@ export class ChartEngine {
       this.mouse = { x, y, inside };
 
       if (inside) {
-        this.canvas.style.cursor = x >= plotW ? 'ns-resize' : 'crosshair';
+        if (x >= plotW) {
+          this.canvas.style.cursor = 'ns-resize';
+        } else if (y >= usableH) {
+          this.canvas.style.cursor = 'ew-resize';
+        } else {
+          this.canvas.style.cursor = 'crosshair';
+        }
         if (this.drawings.draft && this._lastHelpers) {
           const idx = this.xToIndex(x, plotW);
           const price = this._lastHelpers.yToPrice(y);
@@ -1348,8 +1460,16 @@ export class ChartEngine {
       this.requestRender();
     });
 
-    this.canvas.addEventListener('dblclick', () => {
-      this.resetView();
+    this.canvas.addEventListener('dblclick', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const plotW = this.width - PRICE_AXIS_W;
+      // Double-click vào trục giá bên phải -> chỉ bật lại Auto trục giá (giữ nguyên vị trí thời gian)
+      if (x >= plotW) {
+        this.enableAutoScale();
+      } else {
+        this.resetView();
+      }
     });
   }
 }

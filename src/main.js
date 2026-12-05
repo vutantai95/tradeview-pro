@@ -55,6 +55,7 @@ const drawingManager = new DrawingManager();
 const paperTrader = new PaperTrader();
 
 const canvas = document.getElementById('chartCanvas');
+const autoScaleBtn = document.getElementById('autoScaleBtn');
 const chartEngine = new ChartEngine(canvas, drawingManager, {
   onHover: renderLegend,
   onDrawingFinished: () => {
@@ -62,6 +63,9 @@ const chartEngine = new ChartEngine(canvas, drawingManager, {
   },
   onNeedMoreHistory: (oldestCandle) => {
     loadMoreHistory(oldestCandle);
+  },
+  onAutoScaleChange: (isAuto) => {
+    if (autoScaleBtn) autoScaleBtn.classList.toggle('active', isAuto);
   },
 });
 
@@ -832,9 +836,12 @@ function bindUIEvents() {
     }
   });
 
-  // Zoom / Fit / Export / Theme / Sidebar
+  // Zoom / Fit / Auto-Scale / Export / Theme / Sidebar
   document.getElementById('zoomInBtn').addEventListener('click', () => chartEngine.zoom(1.25));
   document.getElementById('zoomOutBtn').addEventListener('click', () => chartEngine.zoom(0.8));
+  if (autoScaleBtn) {
+    autoScaleBtn.addEventListener('click', () => chartEngine.enableAutoScale());
+  }
   document.getElementById('fitBtn').addEventListener('click', () => chartEngine.resetView());
   document.getElementById('resetViewBtn').addEventListener('click', () => chartEngine.resetView());
   document.getElementById('snapshotBtn').addEventListener('click', () => chartEngine.exportPNG());
@@ -929,6 +936,8 @@ function bindUIEvents() {
       chartEngine.requestRender();
     } else if (e.key.toLowerCase() === 'r') {
       chartEngine.resetView();
+    } else if (e.key.toLowerCase() === 'a') {
+      chartEngine.enableAutoScale();
     }
   });
 }
