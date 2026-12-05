@@ -24,6 +24,42 @@ export function computeEMA(values, period) {
   return out;
 }
 
+export function computeEMANullSafe(values, period) {
+  const out = new Array(values.length).fill(null);
+  const validVals = [];
+  const validIdx = [];
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] != null && Number.isFinite(values[i])) {
+      validVals.push(values[i]);
+      validIdx.push(i);
+    }
+  }
+  const ema = computeEMA(validVals, period);
+  for (let j = 0; j < ema.length; j++) {
+    if (ema[j] != null) out[validIdx[j]] = ema[j];
+  }
+  return out;
+}
+
+export function computeWMA(values, period) {
+  const out = new Array(values.length).fill(null);
+  const denom = (period * (period + 1)) / 2;
+  for (let i = period - 1; i < values.length; i++) {
+    let weightedSum = 0;
+    let valid = true;
+    for (let k = 0; k < period; k++) {
+      const v = values[i - k];
+      if (v == null || !Number.isFinite(v)) {
+        valid = false;
+        break;
+      }
+      weightedSum += v * (period - k);
+    }
+    if (valid) out[i] = weightedSum / denom;
+  }
+  return out;
+}
+
 export function computeBollinger(values, period = 20, mult = 2) {
   const middle = computeSMA(values, period);
   const upper = new Array(values.length).fill(null);
@@ -68,6 +104,53 @@ export function computeRSI(values, period = 14) {
     out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
   }
   return out;
+}
+
+export function computePulsarSpectrum(values, rsiLength = 14, emaFastLen = 9, wmaSlowLen = 45) {
+  const rsi = computeRSI(values, rsiLength);
+  const emaFast = computeEMANullSafe(rsi, emaFastLen);
+  const wmaSlow = computeWMA(rsi, wmaSlowLen);
+
+  const n = values.length;
+  const crossText = new Array(n).fill('No Cross');
+  const signalText = new Array(n).fill('No Cross 50');
+
+  const checkCross = (aPrev, aCurr, bPrev, bCurr) => {
+    if (aPrev == null || aCurr == null || bPrev == null || bCurr == null) {
+      return [false, false, false];
+    }
+    const up = aCurr > bCurr && aPrev <= bPrev;
+    const down = aCurr < bCurr && aPrev >= bPrev;
+    return [up || down, up, down];
+  };
+
+  for (let i = 1; i < n; i++) {
+    const [cross9] = checkCross(rsi[i - 1], rsi[i], emaFast[i - 1], emaFast[i]);
+    const [cross45] = checkCross(rsi[i - 1], rsi[i], wmaSlow[i - 1], wmaSlow[i]);
+    crossText[i] =
+      cross9 && cross45
+        ? 'Cross both'
+        : cross9
+          ? 'Cross 9'
+          : cross45
+            ? 'Cross 45'
+            : 'No Cross';
+
+    const [, cross50Up, cross50Down] = checkCross(rsi[i - 1], rsi[i], 50, 50);
+    signalText[i] = cross50Up
+      ? 'Cross 50 Up'
+      : cross50Down
+        ? 'Cross 50 Down'
+        : 'No Cross 50';
+  }
+
+  return {
+    rsi,
+    emaFast,
+    wmaSlow,
+    crossText,
+    signalText,
+  };
 }
 
 export function computeMACD(values, fast = 12, slow = 26, signalPeriod = 9) {
@@ -128,6 +211,7 @@ export function computeAllIndicators(candles) {
     sma50: computeSMA(closes, 50),
     bb: computeBollinger(closes, 20, 2),
     rsi: computeRSI(closes, 14),
+    psspec: computePulsarSpectrum(closes, 14, 9, 45),
     macd: computeMACD(closes, 12, 26, 9),
     heikin: computeHeikinAshi(candles),
   };
