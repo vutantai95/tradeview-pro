@@ -87,12 +87,34 @@ export class ChartEngine {
       this.candles[this.candles.length - 1] = candle;
     } else if (candle.time > last.time) {
       this.candles.push(candle);
-      if (this.candles.length > 500) this.candles.shift();
+      if (this.candles.length > 50000) this.candles.shift();
     }
     this.indicators = computeAllIndicators(this.candles);
     this.requestRender();
     if (!this.mouse.inside) {
       this.emitHover(this.candles.length - 1);
+    }
+  }
+
+  prependCandles(olderCandles) {
+    if (!olderCandles || !olderCandles.length || !this.candles.length) return 0;
+    const oldestTime = this.candles[0].time;
+    const uniqueOlder = olderCandles.filter((c) => c.time < oldestTime);
+    if (!uniqueOlder.length) return 0;
+
+    this.candles = uniqueOlder.concat(this.candles);
+    this.drawings.shiftIndices(this.symbol, uniqueOlder.length);
+    this.indicators = computeAllIndicators(this.candles);
+    this.requestRender();
+    return uniqueOlder.length;
+  }
+
+  checkNeedMoreHistory() {
+    if (!this.candles.length || !this.callbacks.onNeedMoreHistory) return;
+    const plotW = Math.max(this.width - PRICE_AXIS_W, 100);
+    const { startIdx } = this.getVisibleRange(plotW);
+    if (startIdx <= 60) {
+      this.callbacks.onNeedMoreHistory(this.candles[0]);
     }
   }
 
@@ -148,7 +170,7 @@ export class ChartEngine {
   zoom(factor, anchorX = null) {
     const plotW = Math.max(this.width - PRICE_AXIS_W, 100);
     const oldBarW = this.barWidth;
-    const newBarW = Math.min(Math.max(oldBarW * factor, 2.5), 48);
+    const newBarW = Math.min(Math.max(oldBarW * factor, 1.2), 48);
     if (newBarW === oldBarW) return;
 
     const px = anchorX != null ? anchorX : plotW * 0.65;
@@ -162,6 +184,7 @@ export class ChartEngine {
       this.candles.length - 1 + this.rightOffsetBars - targetIdx - newBarsFromRight
     );
     this.clampScroll();
+    this.checkNeedMoreHistory();
     this.requestRender();
   }
 
@@ -1285,6 +1308,7 @@ export class ChartEngine {
           const dx = x - this.drag.startX;
           this.scrollOffset = this.drag.startScroll + dx / this.barWidth;
           this.clampScroll();
+          this.checkNeedMoreHistory();
           this.requestRender();
         } else if (this.drag.mode === 'priceZoom') {
           const dy = y - this.drag.startY;

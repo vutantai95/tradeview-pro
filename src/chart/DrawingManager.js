@@ -62,6 +62,27 @@ export class DrawingManager {
     this.save();
   }
 
+  shiftIndices(symbol, delta) {
+    if (!delta) return;
+    const list = this.getList(symbol);
+    let changed = false;
+    for (const item of list) {
+      if (item.type === 'vline') {
+        item.index += delta;
+        changed = true;
+      } else if (item.p1 && item.p2) {
+        item.p1.index += delta;
+        item.p2.index += delta;
+        changed = true;
+      }
+    }
+    if (this.draft && this.draft.p1 && this.draft.p2) {
+      this.draft.p1.index += delta;
+      this.draft.p2.index += delta;
+    }
+    if (changed) this.save();
+  }
+
   handleClick(symbol, point) {
     if (this.tool === 'crosshair') return false;
 

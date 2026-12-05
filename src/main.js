@@ -3,9 +3,14 @@ import {
   fetchBinanceKlines,
   fetchBinanceTickers,
   fetchMultiTimeframeData,
+  fetchOlderBinanceKlines,
   subscribeBinanceKline,
 } from './data/binanceApi.js';
-import { generateSimulatedCandles, createSimulatedTicker } from './data/simulator.js';
+import {
+  generateSimulatedCandles,
+  generateOlderSimulatedCandles,
+  createSimulatedTicker,
+} from './data/simulator.js';
 import { ChartEngine } from './chart/ChartEngine.js';
 import { DrawingManager } from './chart/DrawingManager.js';
 import { PaperTrader } from './trading/PaperTrader.js';
@@ -19,6 +24,9 @@ let searchTerm = '';
 let unsubscribeFeed = null;
 let loadRequestId = 0;
 let strategyRequestId = 0;
+let isLoadingHistory = false;
+let reachedHistoryStart = false;
+let currentFeedIsLive = false;
 let currentMtfData = null;
 let currentMtfSymbol = null;
 let currentStrategyResult = null;
@@ -45,6 +53,9 @@ const chartEngine = new ChartEngine(canvas, drawingManager, {
   onHover: renderLegend,
   onDrawingFinished: () => {
     setActiveTool('crosshair');
+  },
+  onNeedMoreHistory: (oldestCandle) => {
+    loadMoreHistory(oldestCandle);
   },
 });
 
@@ -108,6 +119,51 @@ const el = {
 function setFeedBadge(mode, text) {
   el.feedStatus.className = `feed-status ${mode}`;
   el.feedStatusText.textContent = text;
+}
+
+function updateFeedCountBadge() {
+  const count = chartEngine.candles.length.toLocaleString('en-US');
+  if (currentFeedIsLive) {
+    setFeedBadge('live', `Binance Live · ${count} nến`);
+  } else {
+    setFeedBadge('sim', `Simulated · ${count} nến`);
+  }
+}
+
+async function loadMoreHistory(oldestCandle) {
+  if (isLoadingHistory || reachedHistoryStart || !oldestCandle) return;
+  const reqIdAtStart = loadRequestId;
+  const symAtStart = activeSymbol;
+  const tfAtStart = activeTimeframe;
+  const market = getMarket(symAtStart);
+
+  isLoadingHistory = true;
+  setFeedBadge(currentFeedIsLive ? 'live' : 'sim', 'Đang tải thêm quá khứ...');
+
+  try {
+    let older = [];
+    if (currentFeedIsLive && market.live) {
+      older = await fetchOlderBinanceKlines(symAtStart, tfAtStart, oldestCandle.time, 2000);
+    } else {
+      older = generateOlderSimulatedCandles(market, tfAtStart, oldestCandle, 2000);
+    }
+
+    if (reqIdAtStart !== loadRequestId || symAtStart !== activeSymbol || tfAtStart !== activeTimeframe) {
+      return;
+    }
+
+    const added = chartEngine.prependCandles(older);
+    if (added === 0) {
+      reachedHistoryStart = true;
+    }
+  } catch {
+    // Giữ nguyên dữ liệu hiện có nếu lỗi mạng tạm thời
+  } finally {
+    isLoadingHistory = false;
+    if (reqIdAtStart === loadRequestId && symAtStart === activeSymbol && tfAtStart === activeTimeframe) {
+      updateFeedCountBadge();
+    }
+  }
 }
 
 function renderLegend(info) {
@@ -389,18 +445,20 @@ async function runStrategyForActiveSymbol(forceRefresh = false) {
     currentMtfSymbol = symbolAtStart;
     recomputeStrategyFromCache();
 
-    // Đồng bộ chính xác nến trên chart nếu người dùng đang xem 1m, 5m hoặc 45m
+    // Đồng bộ toàn bộ nến đa khung lên chart nếu người dùng đang xem 1m, 5m hoặc 45m (không cắt 600 nến)
     const tfMap = { '1m': data.candles1m, '5m': data.candles5m, '45m': data.candles45m };
     const matchedCandles = tfMap[activeTimeframe];
     if (matchedCandles && matchedCandles.length) {
-      const sliced = matchedCandles.slice(-600);
-      chartEngine.setData({
-        symbol: symbolAtStart,
-        timeframe: activeTimeframe,
-        decimals: market.decimals,
-        candles: sliced,
-        resetView: false,
-      });
+      if (matchedCandles.length > chartEngine.candles.length) {
+        chartEngine.setData({
+          symbol: symbolAtStart,
+          timeframe: activeTimeframe,
+          decimals: market.decimals,
+          candles: [...matchedCandles],
+          resetView: false,
+        });
+        updateFeedCountBadge();
+      }
     }
   } catch {
     if (reqId === strategyRequestId) {
@@ -424,6 +482,8 @@ async function loadMarket(symbol, timeframe) {
 
   activeSymbol = symbol;
   activeTimeframe = timeframe;
+  isLoadingHistory = false;
+  reachedHistoryStart = false;
 
   const market = getMarket(symbol);
   el.activeSymbolName.textContent = market.symbol;
@@ -433,21 +493,21 @@ async function loadMarket(symbol, timeframe) {
   let candles = null;
   let isLiveBinance = false;
 
-  // Nếu đã có dữ liệu MTF đồng bộ cho đúng symbol & khung 1m/5m/45m thì dùng luôn để khớp 100% tín hiệu
+  // Nếu đã có dữ liệu MTF đồng bộ cho đúng symbol & khung 1m/5m/45m thì dùng trọn bộ không cắt bớt
   if (!symbolChanged && currentMtfData && (timeframe === '1m' || timeframe === '5m' || timeframe === '45m')) {
     const map = { '1m': currentMtfData.candles1m, '5m': currentMtfData.candles5m, '45m': currentMtfData.candles45m };
     if (map[timeframe]?.length) {
-      candles = map[timeframe].slice(-600);
+      candles = [...map[timeframe]];
       isLiveBinance = currentMtfData.source === 'binance';
-      setFeedBadge(isLiveBinance ? 'live' : 'sim', isLiveBinance ? 'Binance Live' : 'Simulated Feed');
     }
   }
 
   if (!candles) {
+    const initialCount = timeframe === '1d' || timeframe === '1w' ? 1500 : timeframe === '45m' ? 1200 : 3000;
     if (market.live) {
-      setFeedBadge('', 'Loading Binance...');
+      setFeedBadge('', 'Đang tải dữ liệu Binance...');
       try {
-        candles = await fetchBinanceKlines(symbol, timeframe, 450);
+        candles = await fetchBinanceKlines(symbol, timeframe, initialCount);
         if (reqId !== loadRequestId) return;
         isLiveBinance = true;
       } catch {
@@ -456,12 +516,12 @@ async function loadMarket(symbol, timeframe) {
     }
 
     if (!candles || candles.length === 0) {
-      candles = generateSimulatedCandles(market, timeframe, 300);
-      setFeedBadge('sim', 'Simulated Feed');
+      candles = generateSimulatedCandles(market, timeframe, 3000);
     }
   }
 
   if (reqId !== loadRequestId) return;
+  currentFeedIsLive = isLiveBinance;
 
   const last = candles[candles.length - 1];
   const firstRef = candles[Math.max(0, candles.length - 25)];
@@ -492,6 +552,7 @@ async function loadMarket(symbol, timeframe) {
     resetView: true,
   });
 
+  updateFeedCountBadge();
   updatePriceUI();
   renderWatchlist();
 
@@ -507,7 +568,12 @@ async function loadMarket(symbol, timeframe) {
   };
 
   if (isLiveBinance) {
-    unsubscribeFeed = subscribeBinanceKline(symbol, timeframe, onIncomingCandle, setFeedBadge);
+    unsubscribeFeed = subscribeBinanceKline(symbol, timeframe, onIncomingCandle, (mode) => {
+      if (!isLoadingHistory) {
+        if (mode === 'live') updateFeedCountBadge();
+        else setFeedBadge('sim', 'Reconnecting...');
+      }
+    });
   } else {
     unsubscribeFeed = createSimulatedTicker(market, timeframe, last, onIncomingCandle);
   }
