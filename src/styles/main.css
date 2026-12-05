@@ -1251,3 +1251,24 @@ html, body {
     grid-template-columns: repeat(3, minmax(115px, 1fr));
   }
 }
+
+.wl-live-tag,
+.wl-sim-tag {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 0px 4px;
+  border-radius: 3px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.wl-live-tag {
+  color: var(--bull);
+  background: var(--bull-bg);
+}
+
+.wl-sim-tag {
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+}

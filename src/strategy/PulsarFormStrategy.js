@@ -4,9 +4,9 @@ import { TIMEFRAME_MS } from '../data/markets.js';
 export const DEFAULT_STRATEGY_CONFIG = {
   direction: 'both',   // 'both' | 'long' | 'short'
   maxEntries: 3,       // Entry 1 + tối đa (maxEntries - 1) lệnh nhồi
-  slBufferPct: 0.15,   // % dư ra cho SL (dưới đáy form với BUY, trên đỉnh form với SELL)
+  slBufferPct: 0,      // SL đặt chính xác tại đỉnh/đáy Form (không cộng dư)
   minMaturity: 75,     // % hoàn thành cấu trúc 3 pha A-B-C (70-80%)
-  orderUsd: 2000,      // Giá trị mỗi lệnh (USD)
+  riskPct: 2.0,        // Rủi ro cố định mỗi lệnh khi dính SL = -2% tài khoản (-1R = -riskPct%)
   showOverlay: true,
 };
 
@@ -297,16 +297,16 @@ export function runPulsarMTFStrategy({ candles45m, candles5m, candles1m }, userC
 
   const closeTrade = (pos, exitTime, exitPrice, exitReason) => {
     const priceDiff = pos.side === 'LONG' ? exitPrice - pos.entryPrice : pos.entryPrice - exitPrice;
-    const pnlPct = (priceDiff / pos.entryPrice) * 100;
-    const pnlUsd = (priceDiff / pos.entryPrice) * config.orderUsd;
+    const priceMovePct = (priceDiff / pos.entryPrice) * 100;
     const riskPerUnit = Math.abs(pos.entryPrice - pos.slPrice);
-    const rMultiple = riskPerUnit > 0 ? priceDiff / riskPerUnit : 0;
+    const rMultiple = exitReason === 'STOP LOSS' ? -1 : (riskPerUnit > 0 ? priceDiff / riskPerUnit : 0);
+    const pnlAccountPct = rMultiple * config.riskPct;
 
     pos.exitTime = exitTime;
     pos.exitPrice = exitPrice;
     pos.exitReason = exitReason;
-    pos.pnlUsd = pnlUsd;
-    pos.pnlPct = pnlPct;
+    pos.priceMovePct = priceMovePct;
+    pos.pnlPct = pnlAccountPct; // % lãi/lỗ trên tài khoản (1 SL = -riskPct%)
     pos.rMultiple = rMultiple;
     pos.status = 'CLOSED';
   };
@@ -425,7 +425,7 @@ export function runPulsarMTFStrategy({ candles45m, candles5m, candles1m }, userC
                     exitTime: null,
                     exitPrice: null,
                     exitReason: 'OPEN',
-                    pnlUsd: 0,
+                    priceMovePct: 0,
                     pnlPct: 0,
                     rMultiple: 0,
                     status: 'OPEN',
@@ -565,7 +565,7 @@ export function runPulsarMTFStrategy({ candles45m, candles5m, candles1m }, userC
       exitTime: null,
       exitPrice: null,
       exitReason: 'OPEN',
-      pnlUsd: 0,
+      priceMovePct: 0,
       pnlPct: 0,
       rMultiple: 0,
       status: 'OPEN',
@@ -587,16 +587,16 @@ export function runPulsarMTFStrategy({ candles45m, candles5m, candles1m }, userC
     if (side === 'SHORT') campaign.bestSinceLastEntry = bar5.low;
   }
 
-  // Cập nhật PnL tạm tính cho các lệnh đang mở ở cuối biểu đồ
+  // Cập nhật PnL (% tài khoản theo Risk cố định) cho các lệnh đang mở ở cuối biểu đồ
   const lastPrice = candles5m.length ? candles5m[candles5m.length - 1].close : 0;
   for (const t of trades) {
     if (t.status === 'OPEN' && lastPrice > 0) {
       const diff = t.side === 'LONG' ? lastPrice - t.entryPrice : t.entryPrice - lastPrice;
       t.exitPrice = lastPrice;
-      t.pnlPct = (diff / t.entryPrice) * 100;
-      t.pnlUsd = (diff / t.entryPrice) * config.orderUsd;
+      t.priceMovePct = (diff / t.entryPrice) * 100;
       const risk = Math.abs(t.entryPrice - t.slPrice);
       t.rMultiple = risk > 0 ? diff / risk : 0;
+      t.pnlPct = t.rMultiple * config.riskPct;
     }
   }
 
@@ -641,49 +641,59 @@ function computePerformanceMetrics(trades, config) {
   const closed = trades.filter((t) => t.status === 'CLOSED');
   const open = trades.filter((t) => t.status === 'OPEN');
 
-  let netProfit = 0;
-  let grossProfit = 0;
-  let grossLoss = 0;
+  let netProfitPct = 0;      // Cộng dồn % đơn (mỗi lệnh dính SL = -riskPct%)
+  let grossProfitPct = 0;
+  let grossLossPct = 0;
   let wins = 0;
   let losses = 0;
   let totalR = 0;
-  let bestTrade = 0;
-  let worstTrade = 0;
+  let bestTradePct = 0;
+  let worstTradePct = 0;
 
-  let equity = 0;
-  let peakEquity = 0;
-  let maxDrawdown = 0;
+  let equitySimple = 0;
+  let peakSimple = 0;
+  let maxDrawdownPct = 0;
+
+  let equityCompound = 100;
+  let peakCompound = 100;
+  let maxDrawdownCompoundPct = 0;
 
   // Sắp xếp theo thời gian đóng lệnh để tính Max Drawdown chính xác
   const ordered = [...trades].sort((a, b) => (a.exitTime || Infinity) - (b.exitTime || Infinity));
   for (const t of ordered) {
-    netProfit += t.pnlUsd;
-    totalR += t.rMultiple;
-    if (t.pnlUsd > bestTrade) bestTrade = t.pnlUsd;
-    if (t.pnlUsd < worstTrade) worstTrade = t.pnlUsd;
+    const pct = t.pnlPct || 0;
+    netProfitPct += pct;
+    totalR += t.rMultiple || 0;
+    if (pct > bestTradePct) bestTradePct = pct;
+    if (pct < worstTradePct) worstTradePct = pct;
 
-    if (t.pnlUsd >= 0) {
-      grossProfit += t.pnlUsd;
+    if (pct >= 0) {
+      grossProfitPct += pct;
       wins += 1;
     } else {
-      grossLoss += Math.abs(t.pnlUsd);
+      grossLossPct += Math.abs(pct);
       losses += 1;
     }
 
-    equity += t.pnlUsd;
-    if (equity > peakEquity) peakEquity = equity;
-    const dd = peakEquity - equity;
-    if (dd > maxDrawdown) maxDrawdown = dd;
+    // Equity đơn (%)
+    equitySimple += pct;
+    if (equitySimple > peakSimple) peakSimple = equitySimple;
+    const ddSimple = peakSimple - equitySimple;
+    if (ddSimple > maxDrawdownPct) maxDrawdownPct = ddSimple;
+
+    // Equity lãi kép (%)
+    equityCompound = Math.max(0, equityCompound * (1 + pct / 100));
+    if (equityCompound > peakCompound) peakCompound = equityCompound;
+    const ddComp = peakCompound > 0 ? ((peakCompound - equityCompound) / peakCompound) * 100 : 0;
+    if (ddComp > maxDrawdownCompoundPct) maxDrawdownCompoundPct = ddComp;
   }
 
   const totalTrades = trades.length;
-  const baseCapital = config.orderUsd * Math.max(config.maxEntries, 1);
-  const netProfitPct = baseCapital > 0 ? (netProfit / baseCapital) * 100 : 0;
-  const maxDrawdownPct = baseCapital > 0 ? (maxDrawdown / baseCapital) * 100 : 0;
+  const compoundedReturnPct = equityCompound - 100;
   const winRate = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
-  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 99.9 : 0;
-  const avgWin = wins > 0 ? grossProfit / wins : 0;
-  const avgLoss = losses > 0 ? grossLoss / losses : 0;
+  const profitFactor = grossLossPct > 0 ? grossProfitPct / grossLossPct : grossProfitPct > 0 ? 99.9 : 0;
+  const avgWinPct = wins > 0 ? grossProfitPct / wins : 0;
+  const avgLossPct = losses > 0 ? grossLossPct / losses : 0;
   const avgR = totalTrades > 0 ? totalR / totalTrades : 0;
 
   const entry1Count = trades.filter((t) => t.entryNum === 1).length;
@@ -692,24 +702,26 @@ function computePerformanceMetrics(trades, config) {
   const shortCount = trades.filter((t) => t.side === 'SHORT').length;
 
   return {
+    riskPct: config.riskPct,
     totalTrades,
     closedCount: closed.length,
     openCount: open.length,
     wins,
     losses,
     winRate,
-    netProfit,
     netProfitPct,
-    grossProfit,
-    grossLoss,
+    compoundedReturnPct,
+    grossProfitPct,
+    grossLossPct,
     profitFactor,
-    maxDrawdown,
     maxDrawdownPct,
-    avgWin,
-    avgLoss,
+    maxDrawdownCompoundPct,
+    avgWinPct,
+    avgLossPct,
     avgR,
-    bestTrade,
-    worstTrade,
+    totalR,
+    bestTradePct,
+    worstTradePct,
     entry1Count,
     addonCount,
     longCount,

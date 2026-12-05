@@ -24,8 +24,8 @@
         <div class="divider-v"></div>
 
         <button id="symbolBtn" class="symbol-trigger" title="Focus watchlist search">
-          <span id="activeSymbolName" class="symbol-code">BTCUSDT</span>
-          <span id="activeSymbolExchange" class="symbol-badge">BINANCE</span>
+          <span id="activeSymbolName" class="symbol-code">BTCUSDT.P</span>
+          <span id="activeSymbolExchange" class="symbol-badge">BINANCE PERP</span>
         </button>
 
         <div class="divider-v"></div>
@@ -256,19 +256,14 @@
                   </select>
                 </label>
 
-                <label class="strat-field" title="Độ dư thêm cho SL dưới đáy Form Buy / trên đỉnh Form Sell">
-                  <span>SL dư (%)</span>
-                  <input type="number" id="stratSlBuffer" value="0.15" min="0" max="3" step="0.05" />
-                </label>
-
                 <label class="strat-field" title="Độ hoàn thành cấu trúc 3 pha A-B-C tối thiểu trước khi kích hoạt entry">
                   <span>Form chín (%)</span>
                   <input type="number" id="stratMaturity" value="75" min="60" max="90" step="5" />
                 </label>
 
-                <label class="strat-field" title="Giá trị mỗi lệnh (USD)">
-                  <span>Vốn/lệnh ($)</span>
-                  <input type="number" id="stratOrderUsd" value="2000" min="100" step="500" />
+                <label class="strat-field" title="Phần trăm lỗ trên tài khoản cho mỗi lệnh khi chạm SL (-1R = -Risk%)">
+                  <span>Risk/SL (%)</span>
+                  <input type="number" id="stratRiskPct" value="2" min="0.25" max="10" step="0.25" />
                 </label>
 
                 <label class="strat-toggle">
@@ -284,7 +279,7 @@
               <!-- KPI Summary Cards -->
               <div class="kpi-strip" id="stratKpiStrip">
                 <div class="kpi-card">
-                  <span class="kpi-label">Tổng lợi nhuận (Net PnL)</span>
+                  <span class="kpi-label">Tổng lợi nhuận (% TK)</span>
                   <strong class="kpi-value" id="kpiNetProfit">--</strong>
                   <span class="kpi-sub" id="kpiNetPct">--</span>
                 </div>
@@ -304,12 +299,12 @@
                   <span class="kpi-sub" id="kpiBreakdown">--</span>
                 </div>
                 <div class="kpi-card">
-                  <span class="kpi-label">Max Drawdown</span>
+                  <span class="kpi-label">Max Drawdown (%)</span>
                   <strong class="kpi-value" id="kpiMaxDD">--</strong>
                   <span class="kpi-sub" id="kpiMaxDDPct">--</span>
                 </div>
                 <div class="kpi-card">
-                  <span class="kpi-label">TB Thắng / TB Thua</span>
+                  <span class="kpi-label">TB Thắng / TB Thua (%)</span>
                   <strong class="kpi-value" id="kpiAvgWL">--</strong>
                   <span class="kpi-sub" id="kpiBestWorst">--</span>
                 </div>
@@ -324,12 +319,12 @@
                     <th>Hướng</th>
                     <th>Giờ vào</th>
                     <th>Giá vào</th>
-                    <th>SL (đã cộng dư)</th>
+                    <th>SL (Đỉnh/Đáy Form)</th>
                     <th>Giờ ra</th>
                     <th>Giá ra</th>
                     <th>Lý do thoát</th>
-                    <th>PnL ($)</th>
-                    <th>PnL (%)</th>
+                    <th>Giá chạy (%)</th>
+                    <th>PnL (% TK)</th>
                     <th>R</th>
                   </tr>
                 </thead>

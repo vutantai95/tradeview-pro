@@ -87,7 +87,7 @@ export class ChartEngine {
       this.candles[this.candles.length - 1] = candle;
     } else if (candle.time > last.time) {
       this.candles.push(candle);
-      if (this.candles.length > 50000) this.candles.shift();
+      if (this.candles.length > 150000) this.candles.shift();
     }
     this.indicators = computeAllIndicators(this.candles);
     this.requestRender();
@@ -170,7 +170,7 @@ export class ChartEngine {
   zoom(factor, anchorX = null) {
     const plotW = Math.max(this.width - PRICE_AXIS_W, 100);
     const oldBarW = this.barWidth;
-    const newBarW = Math.min(Math.max(oldBarW * factor, 1.2), 48);
+    const newBarW = Math.min(Math.max(oldBarW * factor, 0.6), 48);
     if (newBarW === oldBarW) return;
 
     const px = anchorX != null ? anchorX : plotW * 0.65;
@@ -679,7 +679,7 @@ export class ChartEngine {
       ctx.setLineDash([]);
 
       // 3. Connecting trade PnL line (Entry -> Exit)
-      ctx.strokeStyle = t.pnlUsd >= 0 ? 'rgba(38, 166, 154, 0.75)' : 'rgba(239, 83, 80, 0.75)';
+      ctx.strokeStyle = t.pnlPct >= 0 ? 'rgba(38, 166, 154, 0.75)' : 'rgba(239, 83, 80, 0.75)';
       ctx.lineWidth = 1.3;
       ctx.setLineDash([2, 2]);
       ctx.beginPath();
@@ -720,10 +720,10 @@ export class ChartEngine {
       ctx.textBaseline = 'middle';
       ctx.fillText(label, ex, ly + lh / 2 + 0.5);
 
-      // 5. Exit marker (EXIT ALL hoặc SL)
+      // 5. Exit marker (EXIT ALL hoặc SL) kèm % tài khoản
       if (t.status === 'CLOSED' && t.exitTime != null) {
         const isSl = t.exitReason === 'STOP LOSS';
-        const exitCol = isSl ? '#f59e0b' : (t.pnlUsd >= 0 ? '#26a69a' : '#ef5350');
+        const exitCol = isSl ? '#f59e0b' : (t.pnlPct >= 0 ? '#26a69a' : '#ef5350');
         ctx.fillStyle = exitCol;
         ctx.beginPath();
         ctx.arc(xx, xy, 4, 0, Math.PI * 2);
@@ -732,8 +732,8 @@ export class ChartEngine {
         ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Chỉ vẽ nhãn Exit 1 lần cho lệnh đầu tiên đóng tại thời điểm đó để tránh chồng chữ
-        const exitTxt = isSl ? 'SL' : 'EXIT';
+        const sign = t.pnlPct >= 0 ? '+' : '';
+        const exitTxt = isSl ? `SL ${t.pnlPct.toFixed(1)}%` : `${sign}${t.pnlPct.toFixed(1)}%`;
         ctx.font = 'bold 9px -apple-system, sans-serif';
         ctx.fillStyle = exitCol;
         ctx.textAlign = 'center';
