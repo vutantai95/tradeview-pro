@@ -1,4 +1,4 @@
-import { MARKETS, getMarket, formatPrice, formatVolume, formatTime } from './data/markets.js';
+import { MARKETS, getMarket, formatPrice, formatTime } from './data/markets.js';
 import {
   fetchBinanceKlines,
   fetchBinanceTickers,
@@ -19,14 +19,11 @@ import {
 } from './data/simulator.js';
 import { ChartEngine } from './chart/ChartEngine.js';
 import { DrawingManager } from './chart/DrawingManager.js';
-import { PaperTrader } from './trading/PaperTrader.js';
 import { DEFAULT_STRATEGY_CONFIG, runPulsarMTFStrategy } from './strategy/PulsarFormStrategy.js';
 
 // Application State
 let activeSymbol = 'BTCUSDT.P';
 let activeTimeframe = '5m';
-let activeCategory = 'all';
-let searchTerm = '';
 let unsubscribeFeed = null;
 let loadRequestId = 0;
 let strategyRequestId = 0;
@@ -43,19 +40,18 @@ const liveQuotes = {};
 for (const m of MARKETS) {
   liveQuotes[m.symbol] = {
     price: m.basePrice,
-    changePct: (Math.random() - 0.45) * 4.5,
-    high: m.basePrice * 1.024,
-    low: m.basePrice * 0.978,
-    volume: m.basePrice > 1000 ? 1.85e9 : 4.2e7,
+    changePct: 0,
+    high: m.basePrice * 1.01,
+    low: m.basePrice * 0.99,
+    volume: 0,
   };
 }
 
 // Core Modules
 const drawingManager = new DrawingManager();
-const paperTrader = new PaperTrader();
-
 const canvas = document.getElementById('chartCanvas');
 const autoScaleBtn = document.getElementById('autoScaleBtn');
+
 const chartEngine = new ChartEngine(canvas, drawingManager, {
   onHover: renderLegend,
   onDrawingFinished: () => {
@@ -78,49 +74,41 @@ const el = {
   legendTitle: document.getElementById('legendTitle'),
   legendOhlc: document.getElementById('legendOhlc'),
   legendIndicators: document.getElementById('legendIndicators'),
-  quickSellPrice: document.getElementById('quickSellPrice'),
-  quickBuyPrice: document.getElementById('quickBuyPrice'),
-  quickSpread: document.getElementById('quickSpread'),
   watchlistList: document.getElementById('watchlistList'),
-  watchlistSearch: document.getElementById('watchlistSearch'),
   watchlistSidebar: document.getElementById('watchlistSidebar'),
-  detailName: document.getElementById('detailName'),
-  detailPrice: document.getElementById('detailPrice'),
-  detailChange: document.getElementById('detailChange'),
-  detailHigh: document.getElementById('detailHigh'),
-  detailLow: document.getElementById('detailLow'),
-  detailVol: document.getElementById('detailVol'),
   drawingHint: document.getElementById('drawingHint'),
-  acctBalance: document.getElementById('acctBalance'),
-  acctEquity: document.getElementById('acctEquity'),
-  acctPnl: document.getElementById('acctPnl'),
-  posCount: document.getElementById('posCount'),
-  positionsTbody: document.getElementById('positionsTbody'),
-  historyTbody: document.getElementById('historyTbody'),
-  ticketSymbol: document.getElementById('ticketSymbol'),
-  ticketUsd: document.getElementById('ticketUsd'),
-  ticketQty: document.getElementById('ticketQty'),
 
-  // Strategy Tester UI
-  stratTradeCount: document.getElementById('stratTradeCount'),
+  // Strategy Controls & On-Chart HUD
+  strategySettingsBtn: document.getElementById('strategySettingsBtn'),
+  strategySettingsMenu: document.getElementById('strategySettingsMenu'),
+  stratDirTag: document.getElementById('stratDirTag'),
   stratDirGroup: document.getElementById('stratDirGroup'),
   stratMaxEntries: document.getElementById('stratMaxEntries'),
   stratMaturity: document.getElementById('stratMaturity'),
   stratRiskPct: document.getElementById('stratRiskPct'),
   stratShowOverlay: document.getElementById('stratShowOverlay'),
+  stratShowHud: document.getElementById('stratShowHud'),
   stratRunBtn: document.getElementById('stratRunBtn'),
+
+  strategyHud: document.getElementById('strategyHud'),
+  hudDragHandle: document.getElementById('hudDragHandle'),
+  hudStatusDot: document.getElementById('hudStatusDot'),
+  hudModePill: document.getElementById('hudModePill'),
+  hudRefreshBtn: document.getElementById('hudRefreshBtn'),
+  hudSettingsBtn: document.getElementById('hudSettingsBtn'),
+  hudTradesBtn: document.getElementById('hudTradesBtn'),
+  hudCollapseBtn: document.getElementById('hudCollapseBtn'),
+  hudTradesWrap: document.getElementById('hudTradesWrap'),
+  stratTradeCount: document.getElementById('stratTradeCount'),
   stratLiveBadge: document.getElementById('stratLiveBadge'),
   stratTradesTbody: document.getElementById('stratTradesTbody'),
+
   kpiNetProfit: document.getElementById('kpiNetProfit'),
   kpiNetPct: document.getElementById('kpiNetPct'),
   kpiWinRate: document.getElementById('kpiWinRate'),
-  kpiWinLoss: document.getElementById('kpiWinLoss'),
   kpiProfitFactor: document.getElementById('kpiProfitFactor'),
-  kpiAvgR: document.getElementById('kpiAvgR'),
   kpiTotalTrades: document.getElementById('kpiTotalTrades'),
-  kpiBreakdown: document.getElementById('kpiBreakdown'),
   kpiMaxDD: document.getElementById('kpiMaxDD'),
-  kpiMaxDDPct: document.getElementById('kpiMaxDDPct'),
   kpiAvgWL: document.getElementById('kpiAvgWL'),
   kpiBestWorst: document.getElementById('kpiBestWorst'),
 };
@@ -177,7 +165,7 @@ async function loadMoreHistory(oldestCandle) {
       reachedHistoryStart = true;
     }
   } catch {
-    // Giữ nguyên dữ liệu hiện có nếu lỗi mạng tạm thời
+    // keep existing bars
   } finally {
     isLoadingHistory = false;
     if (reqIdAtStart === loadRequestId && symAtStart === activeSymbol && tfAtStart === activeTimeframe) {
@@ -220,128 +208,25 @@ function renderLegend(info) {
   el.legendIndicators.innerHTML = pills.join('');
 }
 
-function updatePriceUI() {
-  const market = getMarket(activeSymbol);
-  const q = liveQuotes[activeSymbol];
-  if (!q) return;
-
-  const spread = Math.max(q.price * 0.00012, Math.pow(10, -market.decimals));
-  const bid = q.price - spread / 2;
-  const ask = q.price + spread / 2;
-
-  el.quickSellPrice.textContent = formatPrice(bid, market.decimals);
-  el.quickBuyPrice.textContent = formatPrice(ask, market.decimals);
-  el.quickSpread.textContent = spread.toFixed(market.decimals);
-
-  el.detailName.textContent = `${market.name} (${market.exchange})`;
-  el.detailPrice.textContent = formatPrice(q.price, market.decimals);
-  const up = q.changePct >= 0;
-  el.detailChange.textContent = `${up ? '+' : ''}${q.changePct.toFixed(2)}%`;
-  el.detailChange.className = `detail-change ${up ? 'pnl-pos' : 'pnl-neg'}`;
-  el.detailHigh.textContent = formatPrice(q.high, market.decimals);
-  el.detailLow.textContent = formatPrice(q.low, market.decimals);
-  el.detailVol.textContent = formatVolume(q.volume);
-
-  el.ticketSymbol.value = activeSymbol;
-  const usd = parseFloat(el.ticketUsd.value) || 0;
-  el.ticketQty.value = q.price > 0 ? (usd / q.price).toFixed(4) : '--';
-
-  renderPaperAccount();
-}
-
 function renderWatchlist() {
-  const filtered = MARKETS.filter((m) => {
-    const catMatch = activeCategory === 'all' || m.category === activeCategory;
-    const textMatch =
-      !searchTerm ||
-      m.symbol.toLowerCase().includes(searchTerm) ||
-      m.name.toLowerCase().includes(searchTerm);
-    return catMatch && textMatch;
-  });
-
-  el.watchlistList.innerHTML = filtered
-    .map((m) => {
-      const q = liveQuotes[m.symbol];
-      const up = q.changePct >= 0;
-      return `
-        <div class="wl-item ${m.symbol === activeSymbol ? 'active' : ''}" data-sym="${m.symbol}">
-          <div>
-            <div class="wl-sym">${m.symbol}<span class="${m.live ? 'wl-live-tag' : 'wl-sim-tag'}">${m.live ? 'LIVE' : 'SIM'}</span></div>
-            <div class="wl-sub">${m.exchange}</div>
-          </div>
-          <div class="wl-price">${formatPrice(q.price, m.decimals)}</div>
-          <div class="wl-chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${q.changePct.toFixed(2)}%</div>
+  el.watchlistList.innerHTML = MARKETS.map((m) => {
+    const q = liveQuotes[m.symbol];
+    const up = q.changePct >= 0;
+    return `
+      <div class="wl-item ${m.symbol === activeSymbol ? 'active' : ''}" data-sym="${m.symbol}">
+        <div>
+          <div class="wl-sym">${m.symbol}</div>
+          <div class="wl-sub">${m.exchange}</div>
         </div>
-      `;
-    })
-    .join('');
-}
-
-function renderPaperAccount() {
-  const priceMap = {};
-  for (const sym of Object.keys(liveQuotes)) {
-    priceMap[sym] = liveQuotes[sym].price;
-  }
-
-  const summary = paperTrader.getSummary(priceMap);
-  el.acctBalance.textContent = `$${formatPrice(summary.balance, 2)}`;
-  el.acctEquity.textContent = `$${formatPrice(summary.equity, 2)}`;
-  const pnlSign = summary.unrealizedPnl >= 0 ? '+' : '';
-  el.acctPnl.textContent = `${pnlSign}$${formatPrice(summary.unrealizedPnl, 2)}`;
-  el.acctPnl.className = summary.unrealizedPnl >= 0 ? 'pnl-pos' : 'pnl-neg';
-  el.posCount.textContent = String(summary.positions.length);
-
-  if (summary.positions.length === 0) {
-    el.positionsTbody.innerHTML =
-      '<tr><td colspan="7" class="empty-row">No open positions. Use BUY / SELL or Order Ticket to simulate trades.</td></tr>';
-  } else {
-    el.positionsTbody.innerHTML = summary.positions
-      .map((p) => {
-        const m = getMarket(p.symbol);
-        const mark = priceMap[p.symbol] ?? p.entryPrice;
-        const pnl = paperTrader.calcPositionPnl(p, mark);
-        const up = pnl >= 0;
-        return `
-          <tr>
-            <td><strong>${p.symbol}</strong></td>
-            <td class="${p.side === 'LONG' ? 'side-long' : 'side-short'}">${p.side}</td>
-            <td>${p.qty.toFixed(4)}</td>
-            <td>${formatPrice(p.entryPrice, m.decimals)}</td>
-            <td>${formatPrice(mark, m.decimals)}</td>
-            <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${up ? '+' : ''}$${formatPrice(pnl, 2)}</td>
-            <td><button class="close-pos-btn" data-close-id="${p.id}">Close</button></td>
-          </tr>
-        `;
-      })
-      .join('');
-  }
-
-  if (summary.history.length === 0) {
-    el.historyTbody.innerHTML = '<tr><td colspan="7" class="empty-row">No closed trades yet.</td></tr>';
-  } else {
-    el.historyTbody.innerHTML = summary.history
-      .map((h) => {
-        const m = getMarket(h.symbol);
-        const up = h.pnl >= 0;
-        const timeStr = new Date(h.closedAt).toLocaleTimeString();
-        return `
-          <tr>
-            <td>${timeStr}</td>
-            <td><strong>${h.symbol}</strong></td>
-            <td class="${h.side === 'LONG' ? 'side-long' : 'side-short'}">${h.side}</td>
-            <td>${h.qty.toFixed(4)}</td>
-            <td>${formatPrice(h.entryPrice, m.decimals)}</td>
-            <td>${formatPrice(h.exitPrice, m.decimals)}</td>
-            <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${up ? '+' : ''}$${formatPrice(h.pnl, 2)}</td>
-          </tr>
-        `;
-      })
-      .join('');
-  }
+        <div class="wl-price">${formatPrice(q.price, m.decimals)}</div>
+        <div class="wl-chg ${up ? 'up' : 'down'}">${up ? '+' : ''}${q.changePct.toFixed(2)}%</div>
+      </div>
+    `;
+  }).join('');
 }
 
 // ================================================================
-// PULSAR MTF STRATEGY RUNNER & RESULT TABLE RENDERER
+// PULSAR MTF STRATEGY RUNNER & ON-CHART HUD RENDERER
 // ================================================================
 function readStrategyInputs() {
   strategyConfig.maxEntries = Math.max(1, Math.min(6, parseInt(el.stratMaxEntries.value, 10) || 3));
@@ -349,6 +234,16 @@ function readStrategyInputs() {
   strategyConfig.minMaturity = Math.max(55, Math.min(95, parseInt(el.stratMaturity.value, 10) || 75));
   strategyConfig.riskPct = Math.max(0.1, Math.min(20, parseFloat(el.stratRiskPct.value) || 2));
   strategyConfig.showOverlay = Boolean(el.stratShowOverlay.checked);
+
+  const dirLabel =
+    strategyConfig.direction === 'long'
+      ? 'Độc BUY'
+      : strategyConfig.direction === 'short'
+        ? 'Độc SELL'
+        : 'Cả 2';
+  el.stratDirTag.textContent = dirLabel;
+  el.stratDirTag.className = `dir-tag ${strategyConfig.direction}`;
+  el.hudModePill.textContent = `${dirLabel} · Max ${strategyConfig.maxEntries} · SL -${strategyConfig.riskPct}%`;
 }
 
 function renderStrategyResults(result, sourceLabel) {
@@ -357,66 +252,69 @@ function renderStrategyResults(result, sourceLabel) {
 
   el.stratTradeCount.textContent = String(summary.totalTrades);
 
-  // KPI 1: Tổng lợi nhuận (% TK) - cộng dồn đơn & lãi kép
+  // Net PnL (% TK)
   const netSign = summary.netProfitPct >= 0 ? '+' : '';
   const compSign = summary.compoundedReturnPct >= 0 ? '+' : '';
   const totRSign = summary.totalR >= 0 ? '+' : '';
   el.kpiNetProfit.textContent = `${netSign}${summary.netProfitPct.toFixed(2)}%`;
-  el.kpiNetProfit.className = `kpi-value ${summary.netProfitPct >= 0 ? 'pnl-pos' : 'pnl-neg'}`;
-  el.kpiNetPct.textContent = `Lãi kép: ${compSign}${summary.compoundedReturnPct.toFixed(2)}% · ${totRSign}${summary.totalR.toFixed(2)}R`;
+  el.kpiNetProfit.className = `hud-val ${summary.netProfitPct >= 0 ? 'pnl-pos' : 'pnl-neg'}`;
+  el.kpiNetPct.textContent = `${compSign}${summary.compoundedReturnPct.toFixed(2)}% · ${totRSign}${summary.totalR.toFixed(2)}R`;
 
-  // KPI 2: Win Rate
-  el.kpiWinRate.textContent = `${summary.winRate.toFixed(1)}%`;
-  el.kpiWinRate.className = `kpi-value ${summary.winRate >= 50 ? 'pnl-pos' : ''}`;
-  el.kpiWinLoss.textContent = `${summary.wins} thắng / ${summary.losses} thua${summary.openCount ? ` (${summary.openCount} mở)` : ''}`;
+  // Win Rate
+  el.kpiWinRate.innerHTML = `<span>${summary.winRate.toFixed(1)}%</span> <span class="hud-muted">(${summary.wins}W / ${summary.losses}L)</span>`;
+  el.kpiWinRate.className = `hud-val ${summary.winRate >= 50 ? 'pnl-pos' : ''}`;
 
-  // KPI 3: Profit Factor
-  el.kpiProfitFactor.textContent = summary.profitFactor >= 99 ? '∞' : summary.profitFactor.toFixed(2);
-  el.kpiProfitFactor.className = `kpi-value ${summary.profitFactor >= 1.2 ? 'pnl-pos' : summary.profitFactor < 1 && summary.totalTrades > 0 ? 'pnl-neg' : ''}`;
-  el.kpiAvgR.textContent = `Avg R: ${summary.avgR >= 0 ? '+' : ''}${summary.avgR.toFixed(2)}R · SL = -${summary.riskPct}%`;
+  // Profit Factor & Avg R
+  const pfStr = summary.profitFactor >= 99 ? '∞' : summary.profitFactor.toFixed(2);
+  const avgRStr = `${summary.avgR >= 0 ? '+' : ''}${summary.avgR.toFixed(2)}R`;
+  el.kpiProfitFactor.innerHTML = `<span>${pfStr}</span> <span class="hud-muted">(${avgRStr})</span>`;
+  el.kpiProfitFactor.className = `hud-val ${summary.profitFactor >= 1.2 ? 'pnl-pos' : summary.profitFactor < 1 && summary.totalTrades > 0 ? 'pnl-neg' : ''}`;
 
-  // KPI 4: Total Trades
-  el.kpiTotalTrades.textContent = `${summary.totalTrades} lệnh`;
-  el.kpiBreakdown.textContent = `E1: ${summary.entry1Count} · Bồi: ${summary.addonCount} | L:${summary.longCount} S:${summary.shortCount}`;
+  // Total Trades
+  el.kpiTotalTrades.innerHTML = `${summary.totalTrades} <span class="hud-muted">(E1:${summary.entry1Count} B:${summary.addonCount} · L:${summary.longCount} S:${summary.shortCount})</span>`;
 
-  // KPI 5: Max Drawdown (%)
+  // Max Drawdown (%)
   el.kpiMaxDD.textContent = `-${summary.maxDrawdownPct.toFixed(2)}%`;
-  el.kpiMaxDD.className = `kpi-value ${summary.maxDrawdownPct > 0 ? 'pnl-neg' : ''}`;
-  el.kpiMaxDDPct.textContent = `Lãi kép DD: -${summary.maxDrawdownCompoundPct.toFixed(2)}%`;
+  el.kpiMaxDD.className = `hud-val ${summary.maxDrawdownPct > 0 ? 'pnl-neg' : ''}`;
 
-  // KPI 6: Avg Win (%) / Avg Loss (%)
+  // Avg Win / Avg Loss (%)
   el.kpiAvgWL.innerHTML = `<span class="pnl-pos">+${summary.avgWinPct.toFixed(2)}%</span> / <span class="pnl-neg">-${summary.avgLossPct.toFixed(2)}%</span>`;
-  el.kpiBestWorst.textContent = `Max: +${summary.bestTradePct.toFixed(2)}% · Min: ${summary.worstTradePct.toFixed(2)}%`;
 
-  // Live Status Badge
-  let badgeClass = 'strat-live-badge';
+  // Best / Worst (%)
+  el.kpiBestWorst.innerHTML = `<span class="pnl-pos">+${summary.bestTradePct.toFixed(2)}%</span> / <span class="pnl-neg">${summary.worstTradePct.toFixed(2)}%</span>`;
+
+  // Live Status Line + Dot
+  let stateCls = '';
   let badgeText = '';
   const srcTag =
     sourceLabel === 'binance_futures'
-      ? 'Binance Futures 45m/5m/1m'
+      ? 'Perp'
       : sourceLabel === 'binance_spot'
-        ? 'Binance Spot 45m/5m/1m'
+        ? 'Spot'
         : sourceLabel === 'yahoo'
-          ? `${market.exchange} 45m/5m/1m`
-          : 'Mô phỏng 45m/5m/1m';
+          ? market.exchange
+          : 'Sim';
+
   if (liveStatus.activeCampaign) {
     const c = liveStatus.activeCampaign;
-    badgeClass += c.side === 'LONG' ? ' buy-ready' : ' sell-ready';
+    stateCls = c.side === 'LONG' ? 'buy-ready' : 'sell-ready';
     badgeText = `${srcTag} · Đang chạy ${c.side} (${c.entriesCount}/${c.maxEntries} lệnh)`;
   } else if (liveStatus.latestForm45) {
     const f = liveStatus.latestForm45;
-    if (f.outside4060) badgeClass += f.type === 'BUY' ? ' buy-ready' : ' sell-ready';
+    if (f.outside4060) stateCls = f.type === 'BUY' ? 'buy-ready' : 'sell-ready';
     badgeText = `${srcTag} · Form 45m: ${f.type} ${f.maturityPct}%${f.outside4060 ? ' ★ Ngoài 40–60' : ' (trong 40–60)'}`;
   } else {
     badgeText = `${srcTag} · Đang chờ Form 45m`;
   }
-  el.stratLiveBadge.className = badgeClass;
-  el.stratLiveBadge.textContent = badgeText;
 
-  // Detailed Trades Table (newest first)
+  el.stratLiveBadge.className = `hud-status-line ${stateCls}`;
+  el.stratLiveBadge.textContent = badgeText;
+  el.hudStatusDot.className = `hud-dot ${stateCls}`;
+
+  // Compact Trade List inside HUD (newest first)
   if (!trades.length) {
     el.stratTradesTbody.innerHTML =
-      '<tr><td colspan="12" class="empty-row">Chưa phát sinh lệnh nào theo bộ lọc hiện tại. Thử đổi Hướng đánh (Cả 2) hoặc giảm Form chín (%).</td></tr>';
+      '<tr><td colspan="5" class="hud-empty">Chưa có lệnh theo bộ lọc hiện tại.</td></tr>';
     return;
   }
 
@@ -424,26 +322,15 @@ function renderStrategyResults(result, sourceLabel) {
   el.stratTradesTbody.innerHTML = ordered
     .map((t) => {
       const up = t.pnlPct >= 0;
-      const moveUp = (t.priceMovePct || 0) >= 0;
       const sideCls = t.side === 'LONG' ? 'side-long' : 'side-short';
-      const tagCls = t.entryNum === 1 ? 'e1' : 'addon';
-      const reasonCls = t.status === 'OPEN' ? 'open' : t.exitReason === 'STOP LOSS' ? 'sl' : 'exit';
-      const exitTimeTxt = t.exitTime ? formatTime(t.exitTime, '5m') : 'Đang mở';
-      const rSign = t.rMultiple >= 0 ? '+' : '';
+      const shortReason = t.status === 'OPEN' ? 'Mở' : t.exitReason === 'STOP LOSS' ? 'SL' : 'EXIT';
       return `
-        <tr class="strat-row" data-jump-time="${t.entryTime}" title="Bấm để nhảy biểu đồ tới điểm vào lệnh #${t.id}">
+        <tr class="strat-row" data-jump-time="${t.entryTime}" title="#${t.id} ${t.tag} ${t.side} | Vào ${formatPrice(t.entryPrice, market.decimals)} | SL ${formatPrice(t.slPrice, market.decimals)} | Ra ${t.exitPrice != null ? formatPrice(t.exitPrice, market.decimals) : '--'} (${t.exitReason})">
           <td>#${t.id}</td>
-          <td><span class="tag-pill ${tagCls}">${t.tag}</span></td>
-          <td class="${sideCls}">${t.side}</td>
+          <td class="${sideCls}">E${t.entryNum} ${t.side === 'LONG' ? 'B' : 'S'}</td>
           <td>${formatTime(t.entryTime, '5m')}</td>
-          <td>${formatPrice(t.entryPrice, market.decimals)}</td>
-          <td>${formatPrice(t.slPrice, market.decimals)}</td>
-          <td>${exitTimeTxt}</td>
-          <td>${t.exitPrice != null ? formatPrice(t.exitPrice, market.decimals) : '--'}</td>
-          <td><span class="reason-pill ${reasonCls}">${t.exitReason}</span></td>
-          <td class="${moveUp ? 'pnl-pos' : 'pnl-neg'}">${moveUp ? '+' : ''}${(t.priceMovePct || 0).toFixed(2)}%</td>
+          <td>${shortReason}</td>
           <td class="${up ? 'pnl-pos' : 'pnl-neg'}"><strong>${up ? '+' : ''}${t.pnlPct.toFixed(2)}%</strong></td>
-          <td class="${up ? 'pnl-pos' : 'pnl-neg'}">${rSign}${t.rMultiple.toFixed(2)}R</td>
         </tr>
       `;
     })
@@ -463,8 +350,9 @@ async function runStrategyForActiveSymbol(forceRefresh = false) {
   const symbolAtStart = activeSymbol;
   const market = getMarket(symbolAtStart);
 
+  readStrategyInputs();
   el.stratRunBtn.disabled = true;
-  el.stratLiveBadge.className = 'strat-live-badge';
+  el.stratLiveBadge.className = 'hud-status-line';
   el.stratLiveBadge.textContent = 'Đang quét 45m / 5m / 1m...';
 
   try {
@@ -475,7 +363,6 @@ async function runStrategyForActiveSymbol(forceRefresh = false) {
     currentMtfSymbol = symbolAtStart;
     recomputeStrategyFromCache();
 
-    // Đồng bộ toàn bộ nến đa khung lên chart nếu người dùng đang xem 1m, 5m hoặc 45m (không cắt 600 nến)
     const tfMap = { '1m': data.candles1m, '5m': data.candles5m, '45m': data.candles45m };
     const matchedCandles = tfMap[activeTimeframe];
     if (matchedCandles && matchedCandles.length) {
@@ -523,7 +410,6 @@ async function loadMarket(symbol, timeframe) {
   let candles = null;
   let isLiveFeed = false;
 
-  // Nếu đã có dữ liệu MTF đồng bộ cho đúng symbol & khung 1m/5m/45m thì dùng trọn bộ không cắt bớt
   if (!symbolChanged && currentMtfData && (timeframe === '1m' || timeframe === '5m' || timeframe === '45m')) {
     const map = { '1m': currentMtfData.candles1m, '5m': currentMtfData.candles5m, '45m': currentMtfData.candles45m };
     if (map[timeframe]?.length) {
@@ -571,21 +457,10 @@ async function loadMarket(symbol, timeframe) {
   const firstRef = candles[Math.max(0, candles.length - 25)];
   const changePct = firstRef ? ((last.close - firstRef.open) / firstRef.open) * 100 : 0;
 
-  let hi = -Infinity;
-  let lo = Infinity;
-  let volSum = 0;
-  for (let i = Math.max(0, candles.length - 24); i < candles.length; i++) {
-    hi = Math.max(hi, candles[i].high);
-    lo = Math.min(lo, candles[i].low);
-    volSum += candles[i].volume;
-  }
-
   liveQuotes[symbol] = {
+    ...liveQuotes[symbol],
     price: last.close,
     changePct,
-    high: hi,
-    low: lo,
-    volume: volSum,
   };
 
   chartEngine.setData({
@@ -597,17 +472,13 @@ async function loadMarket(symbol, timeframe) {
   });
 
   updateFeedCountBadge();
-  updatePriceUI();
   renderWatchlist();
 
   const onIncomingCandle = (c) => {
     chartEngine.updateLiveCandle(c);
     const prevOpen = firstRef?.open || c.open;
     liveQuotes[symbol].price = c.close;
-    liveQuotes[symbol].high = Math.max(liveQuotes[symbol].high, c.high);
-    liveQuotes[symbol].low = Math.min(liveQuotes[symbol].low, c.low);
     liveQuotes[symbol].changePct = ((c.close - prevOpen) / prevOpen) * 100;
-    updatePriceUI();
     renderWatchlist();
   };
 
@@ -645,31 +516,18 @@ async function refreshWatchlistTickers() {
       liveQuotes[sym] = { ...liveQuotes[sym], ...data };
     }
     renderWatchlist();
-    updatePriceUI();
   } catch {
-    // keep baseline quotes if offline
+    // keep baseline quotes
   }
 }
 
-// Gentle simulated drift for non-live watchlist rows
-setInterval(() => {
-  for (const m of MARKETS) {
-    if (m.symbol === activeSymbol || m.live) continue;
-    const q = liveQuotes[m.symbol];
-    const delta = (Math.random() - 0.5) * m.volatility * 0.12;
-    q.price = Math.max(q.price * (1 + delta), 1e-4);
-    q.changePct += delta * 100;
-  }
-  renderWatchlist();
-}, 2600);
-
-// Tool selection helpers
+// Drawing tool selection
 const TOOL_HINTS = {
-  trendline: 'Trend Line: Click start point, then click end point',
-  hline: 'Horizontal Line: Click anywhere on the chart to place',
-  vline: 'Vertical Line: Click anywhere on the chart to place',
-  fib: 'Fibonacci Retracement: Click swing high/low, then second anchor',
-  rect: 'Rectangle Zone: Click first corner, then opposite corner',
+  trendline: 'Trend Line: Click điểm đầu, rồi click điểm cuối',
+  hline: 'Đường ngang: Click vị trí bất kỳ trên chart',
+  vline: 'Đường dọc: Click vị trí bất kỳ trên chart',
+  fib: 'Fibonacci: Click đỉnh/đáy 1, rồi click điểm 2',
+  rect: 'Khung vùng giá: Click góc 1, rồi góc đối diện',
 };
 
 function setActiveTool(tool) {
@@ -686,57 +544,53 @@ function setActiveTool(tool) {
   chartEngine.requestRender();
 }
 
-function executePaperOrder(side, customUsd = null) {
-  const q = liveQuotes[activeSymbol];
-  if (!q) return;
-  const usd = customUsd ?? (parseFloat(el.ticketUsd.value) || 5000);
-  paperTrader.openOrder({
-    symbol: activeSymbol,
-    side,
-    usdAmount: usd,
-    price: q.price,
-  });
-  renderPaperAccount();
-}
-
-// Draggable bottom panel height resizer
-function bindPanelResizer() {
-  const resizer = document.getElementById('panelResizer');
-  const panel = document.getElementById('bottomPanel');
-  if (!resizer || !panel) return;
+// Make Strategy HUD draggable inside chart stage
+function bindHudDragging() {
+  const hud = el.strategyHud;
+  const handle = el.hudDragHandle;
+  const stage = document.getElementById('chartStage');
+  if (!hud || !handle || !stage) return;
 
   let dragging = false;
-  let startY = 0;
-  let startH = 0;
+  let offsetX = 0;
+  let offsetY = 0;
 
-  resizer.addEventListener('mousedown', (e) => {
+  handle.addEventListener('mousedown', (e) => {
+    if (e.target.closest('button')) return;
     e.preventDefault();
+    e.stopPropagation();
+    const hudRect = hud.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
     dragging = true;
-    startY = e.clientY;
-    startH = panel.getBoundingClientRect().height;
-    panel.classList.remove('collapsed');
-    resizer.classList.add('dragging');
+    offsetX = e.clientX - hudRect.left;
+    offsetY = e.clientY - hudRect.top;
+    // Switch from right-anchored to left-anchored smoothly
+    hud.style.left = `${hudRect.left - stageRect.left}px`;
+    hud.style.top = `${hudRect.top - stageRect.top}px`;
+    hud.style.right = 'auto';
   });
 
   window.addEventListener('mousemove', (e) => {
     if (!dragging) return;
-    const dy = startY - e.clientY;
-    const nextH = Math.min(Math.max(startH + dy, 110), window.innerHeight * 0.65);
-    panel.style.height = `${Math.round(nextH)}px`;
-    chartEngine.resize();
+    const stageRect = stage.getBoundingClientRect();
+    const hudW = hud.offsetWidth;
+    const hudH = hud.offsetHeight;
+    let nextLeft = e.clientX - stageRect.left - offsetX;
+    let nextTop = e.clientY - stageRect.top - offsetY;
+    nextLeft = Math.min(Math.max(nextLeft, 6), Math.max(6, stageRect.width - hudW - 6));
+    nextTop = Math.min(Math.max(nextTop, 6), Math.max(6, stageRect.height - hudH - 6));
+    hud.style.left = `${Math.round(nextLeft)}px`;
+    hud.style.top = `${Math.round(nextTop)}px`;
   });
 
   window.addEventListener('mouseup', () => {
-    if (!dragging) return;
     dragging = false;
-    resizer.classList.remove('dragging');
-    chartEngine.resize();
   });
 }
 
 // Wire UI Events
 function bindUIEvents() {
-  bindPanelResizer();
+  bindHudDragging();
 
   // Timeframe switcher
   document.getElementById('timeframeGroup').addEventListener('click', (e) => {
@@ -753,22 +607,36 @@ function bindUIEvents() {
   const indicatorsBtn = document.getElementById('indicatorsBtn');
   const indicatorsMenu = document.getElementById('indicatorsMenu');
 
+  const closeAllMenus = () => {
+    chartTypeMenu.classList.remove('open');
+    indicatorsMenu.classList.remove('open');
+    el.strategySettingsMenu.classList.remove('open');
+  };
+
   chartTypeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    indicatorsMenu.classList.remove('open');
-    chartTypeMenu.classList.toggle('open');
+    const isOpen = chartTypeMenu.classList.contains('open');
+    closeAllMenus();
+    if (!isOpen) chartTypeMenu.classList.add('open');
   });
 
   indicatorsBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    chartTypeMenu.classList.remove('open');
-    indicatorsMenu.classList.toggle('open');
+    const isOpen = indicatorsMenu.classList.contains('open');
+    closeAllMenus();
+    if (!isOpen) indicatorsMenu.classList.add('open');
+  });
+
+  el.strategySettingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = el.strategySettingsMenu.classList.contains('open');
+    closeAllMenus();
+    if (!isOpen) el.strategySettingsMenu.classList.add('open');
   });
 
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.dropdown-wrap')) {
-      chartTypeMenu.classList.remove('open');
-      indicatorsMenu.classList.remove('open');
+    if (!e.target.closest('.dropdown-wrap') && !e.target.closest('#hudSettingsBtn')) {
+      closeAllMenus();
     }
   });
 
@@ -805,7 +673,7 @@ function bindUIEvents() {
     }
   });
 
-  // Strategy Tester Controls
+  // Strategy Settings Controls
   el.stratDirGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
     if (!btn) return;
@@ -824,9 +692,35 @@ function bindUIEvents() {
     chartEngine.setStrategyResult(currentStrategyResult, strategyConfig.showOverlay);
   });
 
+  el.stratShowHud.addEventListener('change', () => {
+    el.strategyHud.classList.toggle('hidden', !el.stratShowHud.checked);
+  });
+
   el.stratRunBtn.addEventListener('click', () => runStrategyForActiveSymbol(true));
 
-  // Click any trade row in strategy results to jump chart to that entry
+  // HUD Header Buttons
+  el.hudRefreshBtn.addEventListener('click', () => runStrategyForActiveSymbol(true));
+
+  el.hudSettingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = el.strategySettingsMenu.classList.contains('open');
+    closeAllMenus();
+    if (!isOpen) el.strategySettingsMenu.classList.add('open');
+  });
+
+  el.hudTradesBtn.addEventListener('click', () => {
+    el.strategyHud.classList.remove('collapsed');
+    el.hudCollapseBtn.textContent = '−';
+    el.hudTradesWrap.classList.toggle('hidden');
+    el.hudTradesBtn.classList.toggle('active', !el.hudTradesWrap.classList.contains('hidden'));
+  });
+
+  el.hudCollapseBtn.addEventListener('click', () => {
+    el.strategyHud.classList.toggle('collapsed');
+    el.hudCollapseBtn.textContent = el.strategyHud.classList.contains('collapsed') ? '+' : '−';
+  });
+
+  // Click trade row inside HUD to jump chart to that entry
   el.stratTradesTbody.addEventListener('click', (e) => {
     const row = e.target.closest('tr[data-jump-time]');
     if (!row) return;
@@ -860,76 +754,18 @@ function bindUIEvents() {
     chartEngine.resize();
   });
 
-  document.getElementById('symbolBtn').addEventListener('click', () => {
-    el.watchlistSidebar.classList.remove('hidden-sidebar');
-    el.watchlistSearch.focus();
-  });
-
-  // Watchlist search & tabs & click
-  el.watchlistSearch.addEventListener('input', (e) => {
-    searchTerm = e.target.value.trim().toLowerCase();
-    renderWatchlist();
-  });
-
-  document.getElementById('categoryTabs').addEventListener('click', (e) => {
-    const tab = e.target.closest('.cat-tab');
-    if (!tab) return;
-    document.querySelectorAll('.cat-tab').forEach((t) => t.classList.remove('active'));
-    tab.classList.add('active');
-    activeCategory = tab.dataset.cat;
-    renderWatchlist();
-  });
-
+  // Core Assets Watchlist Click
   el.watchlistList.addEventListener('click', (e) => {
     const row = e.target.closest('.wl-item');
     if (!row) return;
     loadMarket(row.dataset.sym, activeTimeframe);
   });
 
-  // Quick Trade & Paper Trading Panel
-  document.getElementById('quickBuyBtn').addEventListener('click', () => executePaperOrder('LONG'));
-  document.getElementById('quickSellBtn').addEventListener('click', () => executePaperOrder('SHORT'));
-  document.getElementById('ticketBuyBtn').addEventListener('click', () => executePaperOrder('LONG'));
-  document.getElementById('ticketSellBtn').addEventListener('click', () => executePaperOrder('SHORT'));
-  el.ticketUsd.addEventListener('input', updatePriceUI);
-
-  el.positionsTbody.addEventListener('click', (e) => {
-    const btn = e.target.closest('.close-pos-btn');
-    if (!btn) return;
-    const pos = paperTrader.state.positions.find((p) => p.id === btn.dataset.closeId);
-    if (!pos) return;
-    const exitPrice = liveQuotes[pos.symbol]?.price ?? pos.entryPrice;
-    paperTrader.closePosition(pos.id, exitPrice);
-    renderPaperAccount();
-  });
-
-  document.getElementById('resetAccountBtn').addEventListener('click', () => {
-    paperTrader.reset();
-    renderPaperAccount();
-  });
-
-  document.getElementById('toggleBottomBtn').addEventListener('click', (e) => {
-    const panel = document.getElementById('bottomPanel');
-    panel.classList.toggle('collapsed');
-    e.currentTarget.textContent = panel.classList.contains('collapsed') ? '▴' : '▾';
-    setTimeout(() => chartEngine.resize(), 30);
-  });
-
-  document.querySelector('.panel-tabs').addEventListener('click', (e) => {
-    const tab = e.target.closest('.panel-tab');
-    if (!tab) return;
-    document.querySelectorAll('.panel-tab').forEach((t) => t.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
-    tab.classList.add('active');
-    document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
-    document.getElementById('bottomPanel').classList.remove('collapsed');
-    chartEngine.resize();
-  });
-
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if (e.key === 'Escape') {
+      closeAllMenus();
       setActiveTool('crosshair');
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       drawingManager.undo(activeSymbol);
@@ -943,6 +779,7 @@ function bindUIEvents() {
 }
 
 // Bootstrap
+readStrategyInputs();
 bindUIEvents();
 renderWatchlist();
 refreshWatchlistTickers();

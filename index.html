@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TradeView Pro — Financial Charting Terminal</title>
+  <title>TradeView Pro — Pulsar MTF Terminal</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23131722'/%3E%3Cpath d='M5 21L12 13L17 17L26 8' stroke='%232962ff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='8' r='2.5' fill='%2326a69a'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/src/styles/main.css" />
 </head>
@@ -23,10 +23,10 @@
 
         <div class="divider-v"></div>
 
-        <button id="symbolBtn" class="symbol-trigger" title="Focus watchlist search">
+        <div class="symbol-trigger">
           <span id="activeSymbolName" class="symbol-code">BTCUSDT.P</span>
           <span id="activeSymbolExchange" class="symbol-badge">BINANCE PERP</span>
-        </button>
+        </div>
 
         <div class="divider-v"></div>
 
@@ -46,7 +46,7 @@
 
         <!-- Chart Types -->
         <div class="dropdown-wrap">
-          <button id="chartTypeBtn" class="toolbar-btn" title="Chart Style">
+          <button id="chartTypeBtn" class="toolbar-btn" title="Kiểu biểu đồ">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M9 4v16M9 8h2v8H7V8h2zM17 2v20M17 6h2v10h-4V6h2z"/>
             </svg>
@@ -63,7 +63,7 @@
 
         <!-- Indicators Dropdown -->
         <div class="dropdown-wrap">
-          <button id="indicatorsBtn" class="toolbar-btn" title="Technical Indicators">
+          <button id="indicatorsBtn" class="toolbar-btn" title="Chỉ báo kỹ thuật">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
             </svg>
@@ -81,12 +81,84 @@
             <label class="menu-check"><input type="checkbox" data-ind="macd" /><span>MACD (12, 26, 9)</span><span class="dot" style="background:#2962ff"></span></label>
           </div>
         </div>
+
+        <!-- Strategy Settings Popover -->
+        <div class="dropdown-wrap">
+          <button id="strategySettingsBtn" class="toolbar-btn strategy-trigger" title="Cài đặt thông số chiến lược Pulsar MTF">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>Strategy</span>
+            <span id="stratDirTag" class="dir-tag">Cả 2</span>
+          </button>
+
+          <div id="strategySettingsMenu" class="dropdown-menu strategy-popover">
+            <div class="pop-header">
+              <span>Thông số Pulsar MTF</span>
+              <span class="pop-sub">45m → 5m → 1m</span>
+            </div>
+
+            <div class="pop-row">
+              <span class="pop-label">Hướng đánh</span>
+              <div class="seg-group" id="stratDirGroup">
+                <button class="seg-btn active" data-dir="both">Cả 2</button>
+                <button class="seg-btn" data-dir="long">Độc BUY</button>
+                <button class="seg-btn" data-dir="short">Độc SELL</button>
+              </div>
+            </div>
+
+            <div class="pop-grid">
+              <label class="pop-field">
+                <span>Bồi tối đa (lệnh)</span>
+                <select id="stratMaxEntries">
+                  <option value="1">1 (Chỉ E1)</option>
+                  <option value="2">2 lệnh</option>
+                  <option value="3" selected>3 lệnh</option>
+                  <option value="4">4 lệnh</option>
+                  <option value="5">5 lệnh</option>
+                  <option value="6">6 lệnh</option>
+                </select>
+              </label>
+
+              <label class="pop-field">
+                <span>Risk / SL (% TK)</span>
+                <input type="number" id="stratRiskPct" value="2" min="0.25" max="10" step="0.25" />
+              </label>
+
+              <label class="pop-field">
+                <span>Form chín tối thiểu (%)</span>
+                <input type="number" id="stratMaturity" value="75" min="60" max="90" step="5" />
+              </label>
+
+              <label class="pop-field">
+                <span>Vị trí SL</span>
+                <input type="text" value="Đỉnh / Đáy Form" readonly class="readonly-input" />
+              </label>
+            </div>
+
+            <div class="pop-checks">
+              <label class="pop-check">
+                <input type="checkbox" id="stratShowOverlay" checked />
+                <span>Hiện tín hiệu &amp; SL trên Chart</span>
+              </label>
+              <label class="pop-check">
+                <input type="checkbox" id="stratShowHud" checked />
+                <span>Hiện bảng thông số trên Chart</span>
+              </label>
+            </div>
+
+            <div class="pop-footer">
+              <button id="stratRunBtn" class="strat-run-btn full">⟳ Quét lại 45m / 5m / 1m</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="topbar-right">
-        <div id="feedStatus" class="feed-status" title="Data connection status">
+        <div id="feedStatus" class="feed-status" title="Trạng thái dữ liệu">
           <span class="status-dot"></span>
-          <span id="feedStatusText">Connecting...</span>
+          <span id="feedStatusText">Đang kết nối...</span>
         </div>
 
         <button id="resetViewBtn" class="icon-btn" title="Auto-fit chart (R)">
@@ -95,14 +167,14 @@
           </svg>
         </button>
 
-        <button id="snapshotBtn" class="icon-btn" title="Export chart as PNG">
+        <button id="snapshotBtn" class="icon-btn" title="Xuất ảnh PNG">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
             <circle cx="12" cy="13" r="4"/>
           </svg>
         </button>
 
-        <button id="themeBtn" class="icon-btn" title="Toggle Dark / Light Theme">
+        <button id="themeBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối">
           <svg id="themeIconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5"/>
             <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
@@ -112,7 +184,7 @@
           </svg>
         </button>
 
-        <button id="toggleWatchlistBtn" class="icon-btn active" title="Toggle Watchlist">
+        <button id="toggleWatchlistBtn" class="icon-btn active" title="Ẩn / Hiện Sidepane">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>
           </svg>
@@ -120,7 +192,7 @@
       </div>
     </header>
 
-    <!-- Main Workspace -->
+    <!-- Main Workspace: Left Tools + Full-Height Chart + Minimal Right Sidepane -->
     <div class="workspace">
       <!-- Left Drawing Toolbar -->
       <aside class="left-toolbar" id="drawingToolbar" aria-label="Drawing Tools">
@@ -159,12 +231,12 @@
 
         <div class="divider-h"></div>
 
-        <button class="tool-btn" id="undoDrawingBtn" title="Undo Drawing (Ctrl+Z)">
+        <button class="tool-btn" id="undoDrawingBtn" title="Hoàn tác nét vẽ (Ctrl+Z)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
           </svg>
         </button>
-        <button class="tool-btn danger" id="clearDrawingsBtn" title="Clear All Drawings">
+        <button class="tool-btn danger" id="clearDrawingsBtn" title="Xóa hết nét vẽ">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
             <path d="M10 11v6M14 11v6"/>
@@ -172,13 +244,13 @@
         </button>
       </aside>
 
-      <!-- Center: Chart + Bottom Paper Trading Dock -->
+      <!-- Full-Height Chart Area -->
       <main class="center-column">
         <section class="chart-stage" id="chartStage">
           <!-- Floating OHLCV Legend -->
           <div class="chart-legend" id="chartLegend">
             <div class="legend-row">
-              <span class="legend-title" id="legendTitle">BTC/USDT · 1h · Binance</span>
+              <span class="legend-title" id="legendTitle">BTCUSDT.P · 5M · BINANCE PERP</span>
               <span class="legend-ohlc" id="legendOhlc">
                 O <b>--</b> H <b>--</b> L <b>--</b> C <b>--</b> <span id="legendChange">--</span>
               </span>
@@ -186,17 +258,87 @@
             <div class="legend-row legend-indicators" id="legendIndicators"></div>
           </div>
 
-          <!-- Quick Trade Overlay Buttons (TradingView style) -->
-          <div class="quick-trade-box">
-            <button id="quickSellBtn" class="qt-btn qt-sell">
-              <span class="qt-price" id="quickSellPrice">--</span>
-              <span class="qt-label">SELL</span>
-            </button>
-            <span class="qt-spread" id="quickSpread">0.0</span>
-            <button id="quickBuyBtn" class="qt-btn qt-buy">
-              <span class="qt-price" id="quickBuyPrice">--</span>
-              <span class="qt-label">BUY</span>
-            </button>
+          <!-- On-Chart Draggable Strategy Metrics HUD -->
+          <div class="strategy-hud" id="strategyHud">
+            <div class="hud-header" id="hudDragHandle" title="Giữ chuột kéo di chuyển bảng trên chart">
+              <div class="hud-title-wrap">
+                <span class="hud-dot" id="hudStatusDot"></span>
+                <span class="hud-title">Pulsar MTF</span>
+                <span class="hud-mode" id="hudModePill">Cả 2 · Max 3 · SL -2%</span>
+              </div>
+              <div class="hud-actions">
+                <button class="hud-btn" id="hudRefreshBtn" title="Quét lại dữ liệu">⟳</button>
+                <button class="hud-btn" id="hudSettingsBtn" title="Chỉnh thông số Strategy">⚙</button>
+                <button class="hud-btn" id="hudTradesBtn" title="Xem danh sách lệnh">☰</button>
+                <button class="hud-btn" id="hudCollapseBtn" title="Thu gọn / Mở rộng">−</button>
+              </div>
+            </div>
+
+            <div class="hud-body" id="hudBody">
+              <div class="hud-status-line" id="stratLiveBadge">Đang tải 45m / 5m / 1m...</div>
+
+              <!-- Crisp Metrics Table on Chart -->
+              <table class="hud-table">
+                <tbody>
+                  <tr>
+                    <td>Net PnL (% TK)</td>
+                    <td class="hud-val" id="kpiNetProfit">--</td>
+                  </tr>
+                  <tr>
+                    <td>Lãi kép / Tổng R</td>
+                    <td class="hud-val hud-muted" id="kpiNetPct">--</td>
+                  </tr>
+                  <tr>
+                    <td>Win Rate</td>
+                    <td class="hud-val" id="kpiWinRate">--</td>
+                  </tr>
+                  <tr>
+                    <td>Profit Factor</td>
+                    <td class="hud-val" id="kpiProfitFactor">--</td>
+                  </tr>
+                  <tr>
+                    <td>Tổng lệnh</td>
+                    <td class="hud-val" id="kpiTotalTrades">--</td>
+                  </tr>
+                  <tr>
+                    <td>Max Drawdown</td>
+                    <td class="hud-val" id="kpiMaxDD">--</td>
+                  </tr>
+                  <tr>
+                    <td>TB Thắng / Thua</td>
+                    <td class="hud-val" id="kpiAvgWL">--</td>
+                  </tr>
+                  <tr>
+                    <td>Max / Min lệnh</td>
+                    <td class="hud-val hud-muted" id="kpiBestWorst">--</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <!-- Collapsible Compact Trades List inside HUD -->
+              <div class="hud-trades-wrap hidden" id="hudTradesWrap">
+                <div class="hud-trades-head">
+                  <span>Danh sách lệnh (<strong id="stratTradeCount">0</strong>)</span>
+                  <span class="hud-hint">Bấm để nhảy chart</span>
+                </div>
+                <div class="hud-trades-scroll">
+                  <table class="hud-trades-table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Lệnh</th>
+                        <th>Vào</th>
+                        <th>Thoát</th>
+                        <th>PnL%</th>
+                      </tr>
+                    </thead>
+                    <tbody id="stratTradesTbody">
+                      <tr><td colspan="5" class="hud-empty">Đang quét...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Main Interactive Canvas -->
@@ -204,214 +346,20 @@
 
           <!-- Floating Zoom Controls -->
           <div class="chart-controls">
-            <button id="zoomOutBtn" title="Zoom Out">−</button>
-            <button id="zoomInBtn" title="Zoom In">+</button>
+            <button id="zoomOutBtn" title="Thu nhỏ">−</button>
+            <button id="zoomInBtn" title="Phóng to">+</button>
             <button id="autoScaleBtn" class="auto-btn active" title="Tự động căn trục giá (A) / Double-click trục giá">Auto</button>
             <button id="fitBtn" title="Reset View (R)">⟲</button>
           </div>
 
           <div id="drawingHint" class="drawing-hint hidden"></div>
         </section>
-
-        <!-- Bottom Strategy Tester & Paper Trading Panel -->
-        <section class="bottom-panel" id="bottomPanel">
-          <div class="panel-resizer" id="panelResizer" title="Kéo để thay đổi chiều cao bảng"></div>
-          <div class="panel-header">
-            <div class="panel-tabs">
-              <button class="panel-tab active" data-tab="strategy">Chiến lược Pulsar MTF <span id="stratTradeCount" class="tab-badge">0</span></button>
-              <button class="panel-tab" data-tab="positions">Paper Positions <span id="posCount" class="tab-badge">0</span></button>
-              <button class="panel-tab" data-tab="history">Paper History</button>
-              <button class="panel-tab" data-tab="trade">Order Ticket</button>
-            </div>
-            <div class="account-summary">
-              <span>Balance: <strong id="acctBalance">$100,000.00</strong></span>
-              <span>Equity: <strong id="acctEquity">$100,000.00</strong></span>
-              <span>Unrealized PnL: <strong id="acctPnl">$0.00</strong></span>
-              <button id="resetAccountBtn" class="mini-btn" title="Reset Paper Account to $100,000">Reset</button>
-              <button id="toggleBottomBtn" class="mini-btn" title="Collapse/Expand Panel">▾</button>
-            </div>
-          </div>
-
-          <div class="panel-body" id="panelBody">
-            <!-- Strategy Tester Tab -->
-            <div class="tab-content active" id="tab-strategy">
-              <div class="strategy-toolbar">
-                <div class="strat-control-group">
-                  <span class="strat-label">Hướng đánh:</span>
-                  <div class="seg-group" id="stratDirGroup">
-                    <button class="seg-btn active" data-dir="both">Cả 2</button>
-                    <button class="seg-btn" data-dir="long">Độc BUY</button>
-                    <button class="seg-btn" data-dir="short">Độc SELL</button>
-                  </div>
-                </div>
-
-                <label class="strat-field" title="Tổng số lệnh tối đa trong 1 sóng (Entry 1 + các lệnh bồi 5m→1m)">
-                  <span>Bồi tối đa</span>
-                  <select id="stratMaxEntries">
-                    <option value="1">1 (Chỉ E1)</option>
-                    <option value="2">2 lệnh</option>
-                    <option value="3" selected>3 lệnh</option>
-                    <option value="4">4 lệnh</option>
-                    <option value="5">5 lệnh</option>
-                    <option value="6">6 lệnh</option>
-                  </select>
-                </label>
-
-                <label class="strat-field" title="Độ hoàn thành cấu trúc 3 pha A-B-C tối thiểu trước khi kích hoạt entry">
-                  <span>Form chín (%)</span>
-                  <input type="number" id="stratMaturity" value="75" min="60" max="90" step="5" />
-                </label>
-
-                <label class="strat-field" title="Phần trăm lỗ trên tài khoản cho mỗi lệnh khi chạm SL (-1R = -Risk%)">
-                  <span>Risk/SL (%)</span>
-                  <input type="number" id="stratRiskPct" value="2" min="0.25" max="10" step="0.25" />
-                </label>
-
-                <label class="strat-toggle">
-                  <input type="checkbox" id="stratShowOverlay" checked />
-                  <span>Hiện trên Chart</span>
-                </label>
-
-                <button id="stratRunBtn" class="strat-run-btn" title="Quét lại dữ liệu đa khung 45m / 5m / 1m">⟳ Quét lại</button>
-
-                <span id="stratLiveBadge" class="strat-live-badge">Đang tải 45m/5m/1m...</span>
-              </div>
-
-              <!-- KPI Summary Cards -->
-              <div class="kpi-strip" id="stratKpiStrip">
-                <div class="kpi-card">
-                  <span class="kpi-label">Tổng lợi nhuận (% TK)</span>
-                  <strong class="kpi-value" id="kpiNetProfit">--</strong>
-                  <span class="kpi-sub" id="kpiNetPct">--</span>
-                </div>
-                <div class="kpi-card">
-                  <span class="kpi-label">Tỷ lệ thắng (Win Rate)</span>
-                  <strong class="kpi-value" id="kpiWinRate">--</strong>
-                  <span class="kpi-sub" id="kpiWinLoss">--</span>
-                </div>
-                <div class="kpi-card">
-                  <span class="kpi-label">Profit Factor</span>
-                  <strong class="kpi-value" id="kpiProfitFactor">--</strong>
-                  <span class="kpi-sub" id="kpiAvgR">Avg R: --</span>
-                </div>
-                <div class="kpi-card">
-                  <span class="kpi-label">Tổng số lệnh</span>
-                  <strong class="kpi-value" id="kpiTotalTrades">--</strong>
-                  <span class="kpi-sub" id="kpiBreakdown">--</span>
-                </div>
-                <div class="kpi-card">
-                  <span class="kpi-label">Max Drawdown (%)</span>
-                  <strong class="kpi-value" id="kpiMaxDD">--</strong>
-                  <span class="kpi-sub" id="kpiMaxDDPct">--</span>
-                </div>
-                <div class="kpi-card">
-                  <span class="kpi-label">TB Thắng / TB Thua (%)</span>
-                  <strong class="kpi-value" id="kpiAvgWL">--</strong>
-                  <span class="kpi-sub" id="kpiBestWorst">--</span>
-                </div>
-              </div>
-
-              <!-- Detailed Trades Result Table -->
-              <table class="data-table strat-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Lệnh</th>
-                    <th>Hướng</th>
-                    <th>Giờ vào</th>
-                    <th>Giá vào</th>
-                    <th>SL (Đỉnh/Đáy Form)</th>
-                    <th>Giờ ra</th>
-                    <th>Giá ra</th>
-                    <th>Lý do thoát</th>
-                    <th>Giá chạy (%)</th>
-                    <th>PnL (% TK)</th>
-                    <th>R</th>
-                  </tr>
-                </thead>
-                <tbody id="stratTradesTbody">
-                  <tr><td colspan="12" class="empty-row">Đang quét chiến lược đa khung 45m → 5m → 1m...</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- Positions Table -->
-            <div class="tab-content" id="tab-positions">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Symbol</th>
-                    <th>Side</th>
-                    <th>Qty</th>
-                    <th>Entry Price</th>
-                    <th>Mark Price</th>
-                    <th>Unrealized PnL</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="positionsTbody">
-                  <tr><td colspan="7" class="empty-row">No open positions. Use BUY / SELL or Order Ticket to simulate trades.</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- History Table -->
-            <div class="tab-content" id="tab-history">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Symbol</th>
-                    <th>Side</th>
-                    <th>Qty</th>
-                    <th>Entry</th>
-                    <th>Exit</th>
-                    <th>Realized PnL</th>
-                  </tr>
-                </thead>
-                <tbody id="historyTbody">
-                  <tr><td colspan="7" class="empty-row">No closed trades yet.</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <!-- Order Ticket -->
-            <div class="tab-content" id="tab-trade">
-              <div class="ticket-grid">
-                <div class="ticket-field">
-                  <label>Symbol</label>
-                  <input type="text" id="ticketSymbol" readonly value="BTCUSDT" />
-                </div>
-                <div class="ticket-field">
-                  <label>Order Value (USD)</label>
-                  <input type="number" id="ticketUsd" value="5000" min="10" step="100" />
-                </div>
-                <div class="ticket-field">
-                  <label>Estimated Qty</label>
-                  <input type="text" id="ticketQty" readonly value="--" />
-                </div>
-                <div class="ticket-actions">
-                  <button id="ticketBuyBtn" class="btn-buy">Buy / Long</button>
-                  <button id="ticketSellBtn" class="btn-sell">Sell / Short</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
       </main>
 
-      <!-- Right Watchlist Sidebar -->
+      <!-- Minimal Right Sidepane (Core Assets Only) -->
       <aside class="right-sidebar" id="watchlistSidebar">
-        <div class="sidebar-header">
-          <span class="sidebar-title">Watchlist</span>
-          <input type="text" id="watchlistSearch" class="search-input" placeholder="Search symbol..." />
-        </div>
-        <div class="category-tabs" id="categoryTabs">
-          <button class="cat-tab active" data-cat="all">All</button>
-          <button class="cat-tab" data-cat="crypto">Crypto</button>
-          <button class="cat-tab" data-cat="stocks">US</button>
-          <button class="cat-tab" data-cat="vn">VN</button>
-          <button class="cat-tab" data-cat="fx">FX/Gold</button>
+        <div class="sidebar-header-min">
+          <span class="sidebar-title">Assets</span>
         </div>
         <div class="watchlist-head">
           <span>Symbol</span>
@@ -419,20 +367,6 @@
           <span>Chg%</span>
         </div>
         <div class="watchlist-list" id="watchlistList"></div>
-
-        <!-- Symbol Details Footer -->
-        <div class="symbol-details" id="symbolDetails">
-          <div class="detail-name" id="detailName">Bitcoin / TetherUS</div>
-          <div class="detail-price-row">
-            <span class="detail-price" id="detailPrice">--</span>
-            <span class="detail-change" id="detailChange">--</span>
-          </div>
-          <div class="detail-meta">
-            <div><span>24h High</span><strong id="detailHigh">--</strong></div>
-            <div><span>24h Low</span><strong id="detailLow">--</strong></div>
-            <div><span>Volume</span><strong id="detailVol">--</strong></div>
-          </div>
-        </div>
       </aside>
     </div>
   </div>
